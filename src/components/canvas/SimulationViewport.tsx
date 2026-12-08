@@ -583,7 +583,7 @@ export function SimulationViewport() {
               onSceneReady={handleSceneReady}
             />
             <ContactShadows position={[0, -2.55, 0]} opacity={0.45} scale={10} blur={2.2} />
-            <Environment preset="studio" environmentIntensity={0.35} />
+            <Environment files="/studio_small_03_1k.hdr" environmentIntensity={0.35} />
 
             <OrbitControls
               enablePan={false}
