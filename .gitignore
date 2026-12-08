@@ -1,0 +1,27 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.js
+
+# Build output
+dist
+dist-ssr
+*.local
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Wrangler & Cloudflare local cache
+.wrangler
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.idea
+.DS_Store
+Thumbs.db

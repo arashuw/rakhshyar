@@ -1,0 +1,28 @@
+# Project: iran-auto-lab (کارگاه مکانیک / مکانیک همراه)
+
+## Tech Stack & Environment
+- React, TypeScript (strict), Vite, Tailwind CSS.
+- Target platforms: Web + Mobile App (upcoming Android build via Capacitor from `dist` using `npm run build:app`).
+- Language & Direction: Strictly Persian (`fa-IR`) and RTL (`dir="rtl"`). Use `Vazirmatn` font and Persian digits (`toPersianDigits` utility) for all user-facing numbers.
+
+## Key Architecture & Current Scope
+- **Companion Mechanic (`مکانیک همراه`):**
+  - Main view: `src/components/companion/CompanionMechanicView.tsx`
+  - Vehicle & maintenance data: `src/data/companionMechanicData.ts` (vehicles are separated by brand: `ایران‌خودرو`, `سایپا`, `رنو و پارس‌خودرو`, `سایر` with a two-step Brand -> Model selector).
+  - State management: `src/store/useCompanionStore.ts` (persisted in `localStorage` for Phase 1).
+
+## UI/UX & Design Rules
+- **Anti-Generic Aesthetic:** Avoid cliché AI layouts, excessive gradients, or cluttered cards. Keep the UI clean, purposeful, dark-mode (`#121314`, `#18191b`, `#202225` surfaces with `#d97724` accent), and tactile.
+- **Mobile-First:** All new or refactored UI in `CompanionMechanicView` must be thumb-friendly, responsive on narrow screens, and ready for Capacitor Android wrapping.
+- **Code Quality:** Keep components modular and clean. Never introduce TypeScript errors; verify changes against `tsc -b` or `npm run build:app` when completing a task.
+
+## Workflow & Communication
+- Respond to the user in **Persian**.
+- Work incrementally: explain the plan briefly before making multi-file edits.
+- Do not modify unrelated 3D simulation files unless explicitly requested.
+- Always ask for confirmation before running destructive terminal commands or installing new npm packages.
+
+## Roadmap Context
+1. **Current Phase:** Polish UI/UX and layout of "Mekanik Hamrah" for mobile.
+2. **Next:** Integrate Capacitor and build Android output.
+3. **Future (Phase 2):** Cloud database & user authentication.

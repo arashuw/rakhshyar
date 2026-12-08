@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@import "vazirmatn/Vazirmatn-font-face.css";
+
+@layer base {
+  :root {
+    --bg-canvas: #121314;
+    --bg-surface: #18191b;
+    --bg-elevated: #202225;
+    --border-hairline: rgba(236, 236, 238, 0.08);
+    --border-active: rgba(236, 236, 238, 0.18);
+    --text-primary: #ececee;
+    --text-secondary: #9c9ea4;
+    --text-muted: #686a70;
+    --accent: #d97724;
+  }
+
+  *,
+  *::before,
+  *::after {
+    letter-spacing: 0 !important;
+    box-sizing: border-box;
+    min-width: 0;
+  }
+
+  html,
+  body,
+  #root {
+    font-family: "Vazirmatn", system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    margin: 0;
+    padding: 0;
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  /* هم‌ترازی دقیق اعداد در حال تغییر */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* اسکرول‌بار آرام و مینیمال */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(236, 236, 238, 0.14);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 236, 238, 0.24);
+}
