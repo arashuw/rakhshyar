@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
-import { OrbitControls, ContactShadows } from '@react-three/drei';
+import { OrbitControls, Environment, ContactShadows } from '@react-three/drei';
 import { Play, Pause } from 'lucide-react';
 import { useSimulationStore, type GearId, type LessonId } from '../../store/useSimulationStore';
 import { ENGINE_LIST, IRANIAN_ENGINES } from '../../data/engines/iranianEngines';
@@ -573,10 +573,9 @@ export function SimulationViewport() {
             gl={{ antialias: true, powerPreference: 'high-performance' }}
           >
             <color attach="background" args={['#121314']} />
-            <ambientLight intensity={0.5} />
-            <hemisphereLight args={['#f8fafc', '#1e293b', 0.45]} />
-            <directionalLight position={[5, 8, 6]} intensity={1.45} castShadow />
-            <directionalLight position={[-5, 2, -4]} intensity={0.55} color="#cbd5e1" />
+            <ambientLight intensity={0.45} />
+            <directionalLight position={[5, 8, 6]} intensity={1.35} castShadow />
+            <directionalLight position={[-5, 2, -4]} intensity={0.45} color="#cbd5e1" />
 
             <ActiveScene
               key={activeLessonId}
@@ -584,6 +583,7 @@ export function SimulationViewport() {
               onSceneReady={handleSceneReady}
             />
             <ContactShadows position={[0, -2.55, 0]} opacity={0.45} scale={10} blur={2.2} />
+            <Environment preset="studio" environmentIntensity={0.35} />
 
             <OrbitControls
               enablePan={false}
