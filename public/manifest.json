@@ -1,0 +1,9 @@
+{
+  "name": "رخش‌یار",
+  "short_name": "رخش‌یار",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121314",
+  "theme_color": "#d97724",
+  "icons": []
+}
