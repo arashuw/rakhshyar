@@ -249,6 +249,22 @@ export function App() {
             ) : (
               <EngineLessonsContent />
             )}
+
+            <section
+              aria-label="سامانه‌های کارگاه رخش‌یار"
+              className="mt-4 rounded-xl border border-white/10 bg-[#121314] px-3.5 py-3 text-right text-xs text-zinc-300"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#d97724]">
+                  سامانه‌های شبیه‌ساز رخش‌یار
+                </span>
+                <span className="text-[11px] text-zinc-400">آموزش تعاملی سه‌بعدی</span>
+              </div>
+              <p className="leading-5 text-zinc-400">
+                موتور چهارزمانه، تایمینگ و VVT، کلاچ، گیربکس دستی، گیربکس اتوماتیک و CVT،
+                دیفرانسیل، تعلیق مک‌فرسون، ترمز ABS و ESP، و سیستم برق و سوخت‌رسانی.
+              </p>
+            </section>
           </section>
         </main>
       )}
