@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Environment, ContactShadows } from '@react-three/drei';
-import { Play, Pause } from 'lucide-react';
+import { Play, Pause, RotateCcw } from 'lucide-react';
 import { useSimulationStore, type GearId, type LessonId } from '../../store/useSimulationStore';
 import { ENGINE_LIST, IRANIAN_ENGINES } from '../../data/engines/iranianEngines';
 import { formatAngle, formatPercent, toPersianDigits } from '../../utils/persianFormat';
@@ -134,6 +134,7 @@ export function SimulationViewport() {
   const setActiveEngineId = useSimulationStore((s) => s.setActiveEngineId);
   const isPlaying = useSimulationStore((s) => s.isPlaying);
   const togglePlay = useSimulationStore((s) => s.togglePlay);
+  const resetSimulation = useSimulationStore((s) => s.resetSimulation);
   const speedPercent = useSimulationStore((s) => s.speedPercent);
   const crankAngle = useSimulationStore((s) => s.crankAngle);
   const boostBar = useSimulationStore((s) => s.boostBar);
@@ -247,11 +248,13 @@ export function SimulationViewport() {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 sm:gap-2 sm:px-4">
-          <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-            <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-white/10 bg-[#202225] px-2 py-0.5 text-[10px] font-medium text-[#ececee] tabular-nums sm:gap-2 sm:px-2.5 sm:py-1 sm:text-xs">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto px-2.5 sm:h-10 sm:px-4">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            <span className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-white/10 bg-[#202225] px-2 text-[10px] font-medium text-[#ececee] tabular-nums sm:h-7 sm:px-2.5 sm:text-xs">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d97724]" />
-              <span className="truncate">{badgeTitle[activeLessonId]}</span>
+              <span className="inline-block min-w-[78px] text-center sm:min-w-[94px]">
+                {badgeTitle[activeLessonId]}
+              </span>
             </span>
 
             {activeLessonId === 'timing-vvt' && (
@@ -387,7 +390,7 @@ export function SimulationViewport() {
             {(activeLessonId === 'four-stroke-cycle' || activeLessonId === 'inline-four') && (
               <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10px] text-[#9c9ea4] tabular-nums sm:text-[11px]">
                 <span>زاویه:</span>
-                <strong className="inline-block w-[3.6ch] text-center text-[#ececee]">
+                <strong className="inline-block w-[3.8ch] text-center text-[#ececee]">
                   {formatAngle(crankAngle)}
                 </strong>
                 <span>(دور {toPersianDigits(turnNumber)}/۲)</span>
@@ -395,14 +398,14 @@ export function SimulationViewport() {
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2 text-[10px] text-[#9c9ea4] tabular-nums sm:gap-4 sm:text-xs">
+          <div className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[10px] text-[#9c9ea4] tabular-nums sm:gap-3 sm:text-xs">
             {activeLessonId === 'timing-vvt' && (
-              <span>
+              <span className="whitespace-nowrap">
                 آوانس VVT: <strong className="text-[#d97724]">+{toPersianDigits(vvtAdvanceDeg)}°</strong>
               </span>
             )}
             {activeLessonId === 'esp-ebd' && (
-              <span>
+              <span className="whitespace-nowrap">
                 سناریو:{' '}
                 <strong className="text-[#ececee]">
                   {skidScenario === 'normal'
@@ -414,12 +417,12 @@ export function SimulationViewport() {
               </span>
             )}
             {activeLessonId === 'brake-booster-handbrake' && (
-              <span>
+              <span className="whitespace-nowrap">
                 پدال: <strong className="text-[#ececee]">{formatPercent(brakePedalPercent)}</strong>
               </span>
             )}
             {activeLessonId === 'fuel-system' && (
-              <span>
+              <span className="whitespace-nowrap">
                 ریل:{' '}
                 <strong className="text-[#ececee]">
                   {fuelMode === 'petrol' ? '۳.۵ بار' : '۲.۰ بار'}
@@ -427,7 +430,7 @@ export function SimulationViewport() {
               </span>
             )}
             {activeLessonId === 'steering-system' && (
-              <span>
+              <span className="whitespace-nowrap">
                 زاویه:{' '}
                 <strong className="text-[#ececee]">
                   {steeringAngleDeg === 0
@@ -440,10 +443,10 @@ export function SimulationViewport() {
             )}
             {activeLessonId === 'cooling-system' && (
               <>
-                <span>
+                <span className="whitespace-nowrap">
                   دما: <strong className="text-[#ececee]">{toPersianDigits(coolantTempC)}°C</strong>
                 </span>
-                <span>
+                <span className="whitespace-nowrap">
                   فن:{' '}
                   <strong className={coolantTempC >= 95 ? 'text-[#d97724]' : 'text-[#ececee]'}>
                     {coolantTempC >= 102 ? 'تند' : coolantTempC >= 95 ? 'کند' : 'خاموش'}
@@ -453,16 +456,16 @@ export function SimulationViewport() {
             )}
             {activeLessonId === 'ecu-sensors' && (
               <>
-                <span>
+                <span className="whitespace-nowrap">
                   MAP: <strong className="text-[#38bdf8]">{toPersianDigits(mapPressureKpa)} kPa</strong>
                 </span>
-                <span>
+                <span className="whitespace-nowrap">
                   ECT: <strong className="text-[#ececee]">{toPersianDigits(coolantTempC)}°C</strong>
                 </span>
               </>
             )}
             {activeLessonId === 'charging-ecu' && (
-              <span>
+              <span className="whitespace-nowrap">
                 ولتاژ:{' '}
                 <strong className={isChargingOk ? 'text-emerald-400' : 'text-red-400'}>
                   {toPersianDigits(batteryVoltage.toFixed(1))}V
@@ -470,7 +473,7 @@ export function SimulationViewport() {
               </span>
             )}
             {activeLessonId === 'disc-brake-abs' && (
-              <span>
+              <span className="whitespace-nowrap">
                 دیسک:{' '}
                 <strong className={rotorTemp > 180 ? 'text-[#d97724]' : 'text-[#ececee]'}>
                   {toPersianDigits(rotorTemp)}°C
@@ -478,17 +481,17 @@ export function SimulationViewport() {
               </span>
             )}
             {activeLessonId === 'macpherson' && (
-              <span>
+              <span className="whitespace-nowrap">
                 سلامت:{' '}
                 <strong className="text-[#38bdf8]">{formatPercent(damperHealthPercent)}</strong>
               </span>
             )}
             {activeLessonId === 'differential' && (
               <>
-                <span>
+                <span className="whitespace-nowrap">
                   چپ: <strong className="text-[#38bdf8]">{toPersianDigits(leftWheelRpm)} RPM</strong>
                 </span>
-                <span>
+                <span className="whitespace-nowrap">
                   راست:{' '}
                   <strong className="text-[#f59e0b]">{toPersianDigits(rightWheelRpm)} RPM</strong>
                 </span>
@@ -496,10 +499,10 @@ export function SimulationViewport() {
             )}
             {activeLessonId === 'manual-gearbox' && (
               <>
-                <span>
+                <span className="whitespace-nowrap">
                   ورودی: <strong className="text-[#d97724]">۲۰۰۰ RPM</strong>
                 </span>
-                <span>
+                <span className="whitespace-nowrap">
                   خروجی:{' '}
                   <strong className="text-[#38bdf8]">
                     {toPersianDigits(Math.abs(gearInfo.outputRpm))} RPM
@@ -509,7 +512,7 @@ export function SimulationViewport() {
               </>
             )}
             {activeLessonId === 'clutch' && (
-              <span>
+              <span className="whitespace-nowrap">
                 دمای لنت:{' '}
                 <strong className={clutchTemp > 140 ? 'text-[#d97724]' : 'text-[#ececee]'}>
                   {toPersianDigits(clutchTemp)}°C
@@ -517,7 +520,7 @@ export function SimulationViewport() {
               </span>
             )}
             {activeLessonId === 'turbocharger' && (
-              <span>
+              <span className="whitespace-nowrap">
                 وست‌گیت:{' '}
                 <strong className={boostBar >= 0.72 ? 'text-[#d97724]' : 'text-[#ececee]'}>
                   {boostBar >= 0.72 ? 'باز' : 'بسته'}
@@ -526,18 +529,29 @@ export function SimulationViewport() {
             )}
             {activeLessonId === 'four-stroke-cycle' && (
               <>
-                <span>
-                  پیستون: <strong className="text-[#ececee]">{phase.piston}</strong>
+                <span className="whitespace-nowrap">
+                  پیستون:{' '}
+                  <strong className="inline-block w-[42px] text-center text-[#ececee] sm:w-[46px]">
+                    {phase.piston}
+                  </strong>
                 </span>
-                <span>
+                <span className="whitespace-nowrap">
                   هوا:{' '}
-                  <strong className={phase.intake === 'باز' ? 'text-[#d97724]' : 'text-[#ececee]'}>
+                  <strong
+                    className={`inline-block w-[24px] text-center sm:w-[28px] ${
+                      phase.intake === 'باز' ? 'text-[#d97724]' : 'text-[#ececee]'
+                    }`}
+                  >
                     {phase.intake}
                   </strong>
                 </span>
-                <span>
+                <span className="whitespace-nowrap">
                   دود:{' '}
-                  <strong className={phase.exhaust === 'باز' ? 'text-[#d97724]' : 'text-[#ececee]'}>
+                  <strong
+                    className={`inline-block w-[24px] text-center sm:w-[28px] ${
+                      phase.exhaust === 'باز' ? 'text-[#d97724]' : 'text-[#ececee]'
+                    }`}
+                  >
                     {phase.exhaust}
                   </strong>
                 </span>
@@ -556,6 +570,16 @@ export function SimulationViewport() {
           className="absolute top-3 left-3 z-20 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#18191b]/85 text-[#ececee] backdrop-blur-sm transition-colors hover:border-[#d97724]/70 hover:bg-[#202225]"
         >
           {isPlaying ? <Pause size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
+        </button>
+
+        <button
+          type="button"
+          onClick={resetSimulation}
+          aria-label="بازنشانی شبیه‌سازی"
+          title="بازنشانی تنظیمات"
+          className="absolute top-3 left-14 z-20 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-[#18191b]/85 text-[#ececee] backdrop-blur-sm transition-colors hover:border-[#d97724]/70 hover:bg-[#202225]"
+        >
+          <RotateCcw size={16} strokeWidth={1.75} />
         </button>
 
         {!isSceneReady && (

@@ -1,4 +1,4 @@
-import { RotateCcw, Scissors, StepForward } from 'lucide-react';
+import { Scissors, StepForward } from 'lucide-react';
 import {
   useSimulationStore,
   type GearId,
@@ -68,7 +68,6 @@ export function ViewportControls() {
   const setStopEachStroke = useSimulationStore((s) => s.setStopEachStroke);
   const isCutaway = useSimulationStore((s) => s.isCutaway);
   const toggleCutaway = useSimulationStore((s) => s.toggleCutaway);
-  const resetSimulation = useSimulationStore((s) => s.resetSimulation);
   const throttlePercent = useSimulationStore((s) => s.throttlePercent);
   const setThrottlePercent = useSimulationStore((s) => s.setThrottlePercent);
   const vvtAdvanceDeg = useSimulationStore((s) => s.vvtAdvanceDeg);
@@ -127,7 +126,11 @@ export function ViewportControls() {
     GEAR_OPTIONS.find((g) => g.id === selectedGear)?.label ?? 'خلاص (N)';
 
   return (
-    <div className="w-full max-w-full overflow-x-hidden border-t border-white/[0.08] bg-[#18191b] px-2.5 py-2 sm:px-4 sm:py-2.5">
+    <div
+      className={`w-full max-w-full overflow-x-hidden border-t border-white/[0.08] bg-[#18191b] px-2.5 sm:px-4 ${
+        isEngineCrankLesson ? 'py-1.5 sm:py-2' : 'py-2 sm:py-2.5'
+      }`}
+    >
       {activeLessonId === 'timing-vvt' && (
         <div className="mb-2.5 space-y-2">
           <div>
@@ -639,10 +642,12 @@ export function ViewportControls() {
       )}
 
       {isEngineCrankLesson && (
-        <div className="mb-2.5">
-          <div className="mb-1 flex items-center justify-between text-xs text-[#9c9ea4]">
+        <div className="mb-1.5">
+          <div className="mb-0.5 flex items-center justify-between text-[11px] text-[#9c9ea4] sm:text-xs">
             <span>کنترل دستی زاویه میل‌لنگ</span>
-            <span className="tabular-nums text-[#ececee]">{formatAngle(crankAngle)}</span>
+            <span className="font-medium tabular-nums text-[#ececee]">
+              {formatAngle(crankAngle)}
+            </span>
           </div>
           <input
             type="range"
@@ -653,25 +658,25 @@ export function ViewportControls() {
               setIsPlaying(false);
               setCrankAngle(Number(e.target.value));
             }}
-            className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-[#202225] accent-[#d97724]"
+            className="h-1 w-full cursor-pointer appearance-none rounded-lg bg-[#202225] accent-[#d97724] sm:h-1.5"
           />
         </div>
       )}
 
       {/* دکمه‌های عمومی پایین پنل */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5">
           {isEngineCrankLesson && (
             <button
               type="button"
               onClick={() => setStopEachStroke(!stopEachStroke)}
-              className={`inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors ${
+              className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-medium transition-colors sm:h-8 sm:px-3 sm:text-xs ${
                 stopEachStroke
                   ? 'border-[#d97724]/60 bg-[#d97724]/15 text-[#ececee]'
                   : 'border-white/10 bg-[#202225] text-[#9c9ea4] hover:text-[#ececee]'
               }`}
             >
-              <StepForward size={15} strokeWidth={1.5} />
+              <StepForward size={14} strokeWidth={1.5} />
               <span>توقف در پایان هر کورس</span>
             </button>
           )}
@@ -680,39 +685,32 @@ export function ViewportControls() {
             <button
               type="button"
               onClick={toggleCutaway}
-              className={`inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors ${
+              className={`inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-medium transition-colors sm:h-8 sm:px-3 sm:text-xs ${
                 isCutaway
                   ? 'border-white/20 bg-[#202225] text-[#ececee]'
                   : 'border-white/10 bg-[#18191b] text-[#9c9ea4] hover:text-[#ececee]'
               }`}
             >
-              <Scissors size={15} strokeWidth={1.5} />
+              <Scissors size={14} strokeWidth={1.5} />
               <span>برش مقطعی</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={resetSimulation}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#202225] text-[#9c9ea4] transition-colors hover:text-[#ececee]"
-            title="بازنشانی تنظیمات"
-          >
-            <RotateCcw size={15} strokeWidth={1.5} />
-          </button>
         </div>
 
         {isEngineCrankLesson && (
-          <div className="flex items-center gap-3">
-            <span className="text-xs text-[#9c9ea4]">سرعت / دور موتور</span>
+          <div className="flex min-w-[170px] flex-1 items-center gap-2 sm:max-w-xs">
+            <span className="shrink-0 whitespace-nowrap text-[11px] text-[#9c9ea4] sm:text-xs">
+              سرعت / دور موتور
+            </span>
             <input
               type="range"
               min={5}
               max={100}
               value={speedPercent}
               onChange={(e) => setSpeedPercent(Number(e.target.value))}
-              className="h-1.5 w-28 cursor-pointer appearance-none rounded-lg bg-[#202225] accent-[#d97724]"
+              className="h-1 min-w-[60px] flex-1 cursor-pointer appearance-none rounded-lg bg-[#202225] accent-[#d97724] sm:h-1.5"
             />
-            <span className="w-10 text-left text-xs font-medium text-[#ececee] tabular-nums">
+            <span className="w-9 shrink-0 text-left text-[11px] font-medium text-[#ececee] tabular-nums sm:text-xs">
               {formatPercent(speedPercent)}
             </span>
           </div>
