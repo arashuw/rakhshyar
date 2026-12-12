@@ -7,9 +7,12 @@ import {
 } from '../data/companionMechanicData';
 import {
   initAutoRakhshSync,
+  pullStateFromBackend,
   saveOwnerProfileLocal,
   saveVehicleOfflineFirst,
   syncAllToBackend,
+  syncCompanionRecordsToBackend,
+  type RakhshVehicle,
 } from '../lib/rakhshStorage';
 
 const API_BASE_URL = 'http://127.0.0.1:8000';
@@ -24,6 +27,7 @@ export interface ServiceRecord {
   recordedAt: string; // زمان واقعی ثبت در سیستم (ISO YYYY-MM-DD)
   costToman: number;
   note?: string;
+  updatedAt?: string;
 }
 
 export interface SymptomLogEntry {
@@ -35,6 +39,7 @@ export interface SymptomLogEntry {
   category: string;
   costToman?: number;
   notes: string;
+  updatedAt?: string;
 }
 
 export type VehicleDocumentType = 'third-party' | 'body' | 'inspection' | 'other';
@@ -48,6 +53,7 @@ export interface VehicleDocument {
   expiryJalali: string; // فرمت 1406/05/15
   costToman?: number;
   note?: string;
+  updatedAt?: string;
 }
 
 export interface UserVehicle {
@@ -59,6 +65,7 @@ export interface UserVehicle {
   currentKm: number; // آخرین کیلومتر قطعی و تاییدشده توسط کاربر (کف مجاز)
   monthlyKmEstimate: number;
   lastMileageCheckDate: string; // ISO YYYY-MM-DD
+  updatedAt?: string;
 }
 
 export type AuthMethod = 'phone' | 'google' | 'guest';
@@ -96,6 +103,7 @@ export interface CompanionState {
     };
   }) => void;
   logoutCompanion: () => void;
+  pullFromBackend: (userId?: string) => Promise<boolean>;
 
   addVehicle: (input: {
     nickname: string;
@@ -147,48 +155,110 @@ function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
 function resolveUserId(authUser: CompanionAuthUser | null | undefined): string {
   const raw = authUser?.identifier?.trim();
   return raw || 'guest-user';
 }
 
-function syncProfileAndVehicleToBackend(
-  authUser: CompanionAuthUser,
-  vehicleData?: {
-    brand: string;
-    model: string;
-    yearLabel?: string;
-    currentKm?: number;
-    technicalNotes?: string;
-  }
+function syncVehicleRecord(
+  authUser: CompanionAuthUser | null | undefined,
+  vehicle: UserVehicle,
+  technicalNotes?: string
 ) {
   const userId = resolveUserId(authUser);
   const fullName =
-    authUser.displayName?.trim() ||
-    [authUser.firstName, authUser.lastName].filter(Boolean).join(' ').trim() ||
+    authUser?.displayName?.trim() ||
+    [authUser?.firstName, authUser?.lastName].filter(Boolean).join(' ').trim() ||
     'کاربر رخش‌یار';
 
   saveOwnerProfileLocal({
     id: userId,
     full_name: fullName,
-    phone_number: authUser.method === 'phone' ? userId : '',
-    email: authUser.method === 'google' ? userId : undefined,
-    has_vehicle: Boolean(vehicleData),
+    phone_number: authUser?.method === 'phone' ? userId : '',
+    email: authUser?.method === 'google' ? userId : undefined,
+    has_vehicle: true,
   });
 
-  if (vehicleData) {
-    const parsedYear = Number(vehicleData.yearLabel);
-    saveVehicleOfflineFirst({
-      user_id: userId,
-      brand: vehicleData.brand,
-      model: vehicleData.model,
-      production_year: Number.isFinite(parsedYear) && parsedYear > 0 ? parsedYear : undefined,
-      mileage_km: Math.max(0, Math.round(vehicleData.currentKm ?? 0)),
-      technical_notes: vehicleData.technicalNotes,
-    });
-  }
+  const parsedYear = Number(vehicle.yearLabel);
+  saveVehicleOfflineFirst({
+    client_id: vehicle.id,
+    user_id: userId,
+    brand: vehicle.nickname,
+    model: vehicle.modelName,
+    production_year: Number.isFinite(parsedYear) && parsedYear > 0 ? parsedYear : undefined,
+    mileage_km: Math.max(0, Math.round(vehicle.currentKm ?? 0)),
+    technical_notes: technicalNotes,
+  });
 
   void syncAllToBackend(API_BASE_URL);
+}
+
+function syncAllCompanionCollections(
+  authUser: CompanionAuthUser | null | undefined,
+  state: Pick<CompanionState, 'serviceRecords' | 'symptomLogs' | 'vehicleDocuments'>
+) {
+  const userId = resolveUserId(authUser);
+  void syncCompanionRecordsToBackend(
+    {
+      user_id: userId,
+      serviceRecords: state.serviceRecords,
+      symptomLogs: state.symptomLogs,
+      vehicleDocuments: state.vehicleDocuments ?? [],
+    },
+    API_BASE_URL
+  );
+}
+
+function mergeByIdWithTimestamp<T extends { id: string; updatedAt?: string }>(
+  localItems: T[],
+  remoteItems: T[]
+): T[] {
+  const map = new Map<string, T>();
+  for (const item of localItems) {
+    map.set(item.id, item);
+  }
+  for (const rItem of remoteItems) {
+    const existing = map.get(rItem.id);
+    if (!existing) {
+      map.set(rItem.id, rItem);
+    } else if ((rItem.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
+      map.set(rItem.id, { ...existing, ...rItem });
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mapBackendVehicleToUserVehicle(
+  bv: {
+    client_id: string;
+    brand: string;
+    model: string;
+    production_year?: number | null;
+    mileage_km?: number | null;
+    updated_at: string;
+  },
+  fallbackPresetId: string
+): UserVehicle {
+  const matchedPreset =
+    VEHICLE_PRESETS.find((p) => p.modelName === bv.model) ??
+    VEHICLE_PRESETS.find((p) => p.id === fallbackPresetId) ??
+    VEHICLE_PRESETS[0];
+
+  return {
+    id: bv.client_id,
+    nickname: bv.brand || matchedPreset.modelName,
+    presetId: matchedPreset.id,
+    modelName: bv.model || matchedPreset.modelName,
+    yearLabel: bv.production_year ? String(bv.production_year) : 'نامشخص',
+    currentKm: Math.max(0, Math.round(bv.mileage_km ?? 0)),
+    monthlyKmEstimate: 2000,
+    lastMileageCheckDate: bv.updated_at ? bv.updated_at.slice(0, 10) : todayIso(),
+    updatedAt: bv.updated_at,
+  };
 }
 
 /** محاسبه کیلومتر تخمینی زنده بر اساس روزهای سپری‌شده از آخرین تایید */
@@ -202,7 +272,6 @@ export function getVehicleEstimatedKm(vehicle: UserVehicle): {
   const daysSinceCheck = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
   const monthlyRate = vehicle.monthlyKmEstimate || 2000;
 
-  // اگر بیش از ۲ روز از آخرین تایید گذشته باشد، روزانه تخمین زده و به سمت بالا رند می‌شود
   const rawAdded =
     daysSinceCheck >= 2 ? Math.round(((daysSinceCheck / 30) * monthlyRate) / 50) * 50 : 0;
 
@@ -233,58 +302,63 @@ export const useCompanionStore = create<CompanionState>()(
           ...authUser,
           hasCar,
         };
+        const stamp = nowIso();
 
         if (useSampleVehicle) {
           const sampleId = 'veh-sample-1';
+          const sampleVehicle: UserVehicle = {
+            id: sampleId,
+            nickname: 'ماشین نمونه',
+            presetId: initialPreset.id,
+            modelName: initialPreset.modelName,
+            yearLabel: '۱۴۰۲',
+            currentKm: 54000,
+            monthlyKmEstimate: 2000,
+            lastMileageCheckDate: todayIso(),
+            updatedAt: stamp,
+          };
+          const sampleServices: ServiceRecord[] = [
+            {
+              id: 'srv-sample-1',
+              vehicleId: sampleId,
+              templateId: 'engine-oil',
+              serviceTitle: 'روغن موتور و فیلتر روغن',
+              doneAtKm: 50000,
+              doneAtDate: todayIso(),
+              recordedAt: todayIso(),
+              costToman: 2400000,
+              note: 'تعویض کامل روغن و فیلتر',
+              updatedAt: stamp,
+            },
+          ];
+          const sampleDocs: VehicleDocument[] = [
+            {
+              id: 'doc-sample-1',
+              vehicleId: sampleId,
+              docType: 'third-party',
+              title: 'بیمه شخص ثالث',
+              provider: 'بیمه ایران',
+              expiryJalali: '1406/04/20',
+              costToman: 6800000,
+              note: 'پوشش مالی ۱۰۰ میلیون تومان',
+              updatedAt: stamp,
+            },
+          ];
+
           set({
             hasCompletedOnboarding: true,
             authUser: updatedUser,
-            vehicles: [
-              {
-                id: sampleId,
-                nickname: 'ماشین نمونه',
-                presetId: initialPreset.id,
-                modelName: initialPreset.modelName,
-                yearLabel: '۱۴۰۲',
-                currentKm: 54000,
-                monthlyKmEstimate: 2000,
-                lastMileageCheckDate: todayIso(),
-              },
-            ],
+            vehicles: [sampleVehicle],
             activeVehicleId: sampleId,
-            serviceRecords: [
-              {
-                id: 'srv-sample-1',
-                vehicleId: sampleId,
-                templateId: 'engine-oil',
-                serviceTitle: 'روغن موتور و فیلتر روغن',
-                doneAtKm: 50000,
-                doneAtDate: todayIso(),
-                recordedAt: todayIso(),
-                costToman: 2400000,
-                note: 'تعویض کامل روغن و فیلتر',
-              },
-            ],
+            serviceRecords: sampleServices,
             symptomLogs: [],
-            vehicleDocuments: [
-              {
-                id: 'doc-sample-1',
-                vehicleId: sampleId,
-                docType: 'third-party',
-                title: 'بیمه شخص ثالث',
-                provider: 'بیمه ایران',
-                expiryJalali: '1406/04/20',
-                costToman: 6800000,
-                note: 'پوشش مالی ۱۰۰ میلیون تومان',
-              },
-            ],
+            vehicleDocuments: sampleDocs,
           });
-          syncProfileAndVehicleToBackend(updatedUser, {
-            brand: 'رخش‌یار',
-            model: initialPreset.modelName,
-            yearLabel: '1402',
-            currentKm: 54000,
-            technicalNotes: 'ماشین نمونه',
+          syncVehicleRecord(updatedUser, sampleVehicle, 'ماشین نمونه');
+          syncAllCompanionCollections(updatedUser, {
+            serviceRecords: sampleServices,
+            symptomLogs: [],
+            vehicleDocuments: sampleDocs,
           });
           return;
         }
@@ -299,7 +373,15 @@ export const useCompanionStore = create<CompanionState>()(
             symptomLogs: [],
             vehicleDocuments: [],
           });
-          syncProfileAndVehicleToBackend(updatedUser);
+          saveOwnerProfileLocal({
+            id: resolveUserId(updatedUser),
+            full_name: updatedUser.displayName || 'کاربر رخش‌یار',
+            phone_number: updatedUser.method === 'phone' ? updatedUser.identifier : '',
+            email: updatedUser.method === 'google' ? updatedUser.identifier : undefined,
+            has_vehicle: false,
+          });
+          void syncAllToBackend(API_BASE_URL);
+          void get().pullFromBackend(resolveUserId(updatedUser));
           return;
         }
 
@@ -316,6 +398,7 @@ export const useCompanionStore = create<CompanionState>()(
           currentKm: Math.max(0, Math.round(vehicle.currentKm)),
           monthlyKmEstimate: vehicle.monthlyKmEstimate ?? 2000,
           lastMileageCheckDate: todayIso(),
+          updatedAt: stamp,
         };
 
         set({
@@ -328,12 +411,7 @@ export const useCompanionStore = create<CompanionState>()(
           vehicleDocuments: [],
         });
 
-        syncProfileAndVehicleToBackend(updatedUser, {
-          brand: newVehicle.nickname,
-          model: newVehicle.modelName,
-          yearLabel: newVehicle.yearLabel,
-          currentKm: newVehicle.currentKm,
-        });
+        syncVehicleRecord(updatedUser, newVehicle);
       },
 
       logoutCompanion: () => {
@@ -349,11 +427,93 @@ export const useCompanionStore = create<CompanionState>()(
         });
       },
 
+      pullFromBackend: async (userId?: string) => {
+        const targetId = (userId || resolveUserId(get().authUser)).trim();
+        if (!targetId) return false;
+
+        const remote = await pullStateFromBackend(targetId, API_BASE_URL);
+        if (!remote) return false;
+
+        const current = get();
+        const remoteVehicles = (remote.vehicles ?? []).map((bv) =>
+          mapBackendVehicleToUserVehicle(bv, current.activeVehicleId || initialPreset.id)
+        );
+
+        const vehicleMap = new Map<string, UserVehicle>();
+        for (const lv of current.vehicles) {
+          vehicleMap.set(lv.id, lv);
+        }
+        for (const rv of remoteVehicles) {
+          const existing = vehicleMap.get(rv.id);
+          if (!existing || (rv.updatedAt ?? '') >= (existing.updatedAt ?? '')) {
+            vehicleMap.set(rv.id, { ...existing, ...rv });
+          }
+        }
+        const mergedVehicles = Array.from(vehicleMap.values());
+
+        const remoteServices: ServiceRecord[] = (remote.serviceRecords ?? []).map((r) => ({
+          id: r.id,
+          vehicleId: r.vehicle_id,
+          templateId: r.template_id,
+          serviceTitle: r.service_title,
+          doneAtKm: r.done_at_km ?? 0,
+          doneAtDate: r.done_at_date,
+          recordedAt: r.recorded_at,
+          costToman: r.cost_toman ?? 0,
+          note: r.note ?? undefined,
+          updatedAt: r.updated_at,
+        }));
+
+        const remoteSymptoms: SymptomLogEntry[] = (remote.symptomLogs ?? []).map((s) => ({
+          id: s.id,
+          vehicleId: s.vehicle_id,
+          date: s.date,
+          kmAtLog: s.km_at_log ?? 0,
+          title: s.title,
+          category: s.category,
+          costToman: s.cost_toman ?? undefined,
+          notes: s.notes ?? '',
+          updatedAt: s.updated_at,
+        }));
+
+        const remoteDocs: VehicleDocument[] = (remote.vehicleDocuments ?? []).map((d) => ({
+          id: d.id,
+          vehicleId: d.vehicle_id,
+          docType: (d.doc_type as VehicleDocumentType) || 'other',
+          title: d.title,
+          provider: d.provider ?? undefined,
+          expiryJalali: d.expiry_jalali,
+          costToman: d.cost_toman ?? undefined,
+          note: d.note ?? undefined,
+          updatedAt: d.updated_at,
+        }));
+
+        const mergedServices = mergeByIdWithTimestamp(current.serviceRecords, remoteServices);
+        const mergedSymptoms = mergeByIdWithTimestamp(current.symptomLogs, remoteSymptoms);
+        const mergedDocs = mergeByIdWithTimestamp(current.vehicleDocuments ?? [], remoteDocs);
+
+        const nextActiveId =
+          current.activeVehicleId && mergedVehicles.some((v) => v.id === current.activeVehicleId)
+            ? current.activeVehicleId
+            : mergedVehicles[0]?.id ?? '';
+
+        set({
+          vehicles: mergedVehicles,
+          activeVehicleId: nextActiveId,
+          serviceRecords: mergedServices,
+          symptomLogs: mergedSymptoms,
+          vehicleDocuments: mergedDocs,
+        });
+
+        return true;
+      },
+
       addVehicle: ({ nickname, presetId, yearLabel, currentKm, monthlyKmEstimate }) => {
         const preset =
           VEHICLE_PRESETS.find((p) => p.id === presetId) ??
           VEHICLE_PRESETS[VEHICLE_PRESETS.length - 1];
         const id = `veh-${Date.now()}`;
+        const stamp = nowIso();
         const newVehicle: UserVehicle = {
           id,
           nickname: nickname.trim() || preset.modelName,
@@ -363,6 +523,7 @@ export const useCompanionStore = create<CompanionState>()(
           currentKm: Math.max(0, Math.round(currentKm)),
           monthlyKmEstimate: monthlyKmEstimate ?? 2000,
           lastMileageCheckDate: todayIso(),
+          updatedAt: stamp,
         };
 
         const currentAuthUser: CompanionAuthUser = get().authUser ?? {
@@ -378,12 +539,7 @@ export const useCompanionStore = create<CompanionState>()(
           activeVehicleId: id,
         }));
 
-        syncProfileAndVehicleToBackend(currentAuthUser, {
-          brand: newVehicle.nickname,
-          model: newVehicle.modelName,
-          yearLabel: newVehicle.yearLabel,
-          currentKm: newVehicle.currentKm,
-        });
+        syncVehicleRecord(currentAuthUser, newVehicle);
       },
 
       deleteVehicle: (vehicleId) => {
@@ -395,7 +551,7 @@ export const useCompanionStore = create<CompanionState>()(
               ? remainingVehicles[0]?.id ?? ''
               : state.activeVehicleId;
 
-          return {
+          const nextState = {
             vehicles: remainingVehicles,
             activeVehicleId: nextActiveId,
             serviceRecords: state.serviceRecords.filter((r) => r.vehicleId !== vehicleId),
@@ -404,6 +560,9 @@ export const useCompanionStore = create<CompanionState>()(
               (d) => d.vehicleId !== vehicleId
             ),
           };
+
+          syncAllCompanionCollections(state.authUser, nextState);
+          return nextState;
         });
       },
 
@@ -414,12 +573,12 @@ export const useCompanionStore = create<CompanionState>()(
       },
 
       updateVehicleMileage: (vehicleId, newKm) => {
-        const vehicle = get().vehicles.find((v) => v.id === vehicleId);
+        const state = get();
+        const vehicle = state.vehicles.find((v) => v.id === vehicleId);
         if (!vehicle) return { ok: false, error: 'خودرو یافت نشد.' };
 
         const safeKm = Math.max(0, Math.round(newKm));
 
-        // اجازه اصلاح تخمین به سمت پایین وجود دارد، اما از آخرین کیلومتر تاییدشده (currentKm) کمتر نمی‌شود
         if (safeKm < vehicle.currentKm) {
           return {
             ok: false,
@@ -429,18 +588,19 @@ export const useCompanionStore = create<CompanionState>()(
           };
         }
 
-        set((state) => ({
-          vehicles: state.vehicles.map((v) =>
-            v.id === vehicleId
-              ? {
-                  ...v,
-                  currentKm: safeKm,
-                  lastMileageCheckDate: todayIso(),
-                }
-              : v
-          ),
+        const stamp = nowIso();
+        const updatedVehicle: UserVehicle = {
+          ...vehicle,
+          currentKm: safeKm,
+          lastMileageCheckDate: todayIso(),
+          updatedAt: stamp,
+        };
+
+        set((prev) => ({
+          vehicles: prev.vehicles.map((v) => (v.id === vehicleId ? updatedVehicle : v)),
         }));
 
+        syncVehicleRecord(state.authUser, updatedVehicle);
         return { ok: true };
       },
 
@@ -489,6 +649,7 @@ export const useCompanionStore = create<CompanionState>()(
         }
 
         const safeCost = Math.max(0, Math.round(costToman));
+        const stamp = nowIso();
         const record: ServiceRecord = {
           id: `srv-${Date.now()}`,
           vehicleId,
@@ -499,32 +660,48 @@ export const useCompanionStore = create<CompanionState>()(
           recordedAt: today,
           costToman: safeCost,
           note: note?.trim() || undefined,
+          updatedAt: stamp,
+        };
+
+        const nextServices = [record, ...state.serviceRecords];
+        const nextKm = Math.max(vehicle.currentKm, safeKm);
+        const updatedVehicle: UserVehicle = {
+          ...vehicle,
+          currentKm: nextKm,
+          lastMileageCheckDate: today,
+          updatedAt: stamp,
         };
 
         set((prev) => ({
-          serviceRecords: [record, ...prev.serviceRecords],
-          vehicles: prev.vehicles.map((v) =>
-            v.id === vehicleId
-              ? {
-                  ...v,
-                  currentKm: Math.max(v.currentKm, safeKm),
-                  lastMileageCheckDate: today,
-                }
-              : v
-          ),
+          serviceRecords: nextServices,
+          vehicles: prev.vehicles.map((v) => (v.id === vehicleId ? updatedVehicle : v)),
         }));
+
+        syncVehicleRecord(state.authUser, updatedVehicle);
+        syncAllCompanionCollections(state.authUser, {
+          serviceRecords: nextServices,
+          symptomLogs: state.symptomLogs,
+          vehicleDocuments: state.vehicleDocuments ?? [],
+        });
 
         return { ok: true };
       },
 
       deleteServiceRecord: (id) => {
-        set((state) => ({
-          serviceRecords: state.serviceRecords.filter((item) => item.id !== id),
-        }));
+        set((state) => {
+          const nextServices = state.serviceRecords.filter((item) => item.id !== id);
+          syncAllCompanionCollections(state.authUser, {
+            serviceRecords: nextServices,
+            symptomLogs: state.symptomLogs,
+            vehicleDocuments: state.vehicleDocuments ?? [],
+          });
+          return { serviceRecords: nextServices };
+        });
       },
 
       addSymptomLog: ({ vehicleId, title, category, kmAtLog, date, costToman, notes }) => {
         if (!title.trim() && !notes.trim()) return;
+        const stamp = nowIso();
         const entry: SymptomLogEntry = {
           id: `sym-${Date.now()}`,
           vehicleId,
@@ -534,16 +711,29 @@ export const useCompanionStore = create<CompanionState>()(
           category: category || 'عمومی',
           costToman: costToman && costToman > 0 ? Math.round(costToman) : undefined,
           notes: notes.trim(),
+          updatedAt: stamp,
         };
-        set((state) => ({
-          symptomLogs: [entry, ...state.symptomLogs],
-        }));
+        set((state) => {
+          const nextSymptoms = [entry, ...state.symptomLogs];
+          syncAllCompanionCollections(state.authUser, {
+            serviceRecords: state.serviceRecords,
+            symptomLogs: nextSymptoms,
+            vehicleDocuments: state.vehicleDocuments ?? [],
+          });
+          return { symptomLogs: nextSymptoms };
+        });
       },
 
       deleteSymptomLog: (id) => {
-        set((state) => ({
-          symptomLogs: state.symptomLogs.filter((item) => item.id !== id),
-        }));
+        set((state) => {
+          const nextSymptoms = state.symptomLogs.filter((item) => item.id !== id);
+          syncAllCompanionCollections(state.authUser, {
+            serviceRecords: state.serviceRecords,
+            symptomLogs: nextSymptoms,
+            vehicleDocuments: state.vehicleDocuments ?? [],
+          });
+          return { symptomLogs: nextSymptoms };
+        });
       },
 
       addVehicleDocument: ({
@@ -556,6 +746,7 @@ export const useCompanionStore = create<CompanionState>()(
         note,
       }) => {
         if (!title.trim() || !expiryJalali.trim()) return;
+        const stamp = nowIso();
         const doc: VehicleDocument = {
           id: `doc-${Date.now()}`,
           vehicleId,
@@ -565,16 +756,29 @@ export const useCompanionStore = create<CompanionState>()(
           expiryJalali: expiryJalali.trim(),
           costToman: costToman && costToman > 0 ? Math.round(costToman) : undefined,
           note: note?.trim() || undefined,
+          updatedAt: stamp,
         };
-        set((state) => ({
-          vehicleDocuments: [doc, ...(state.vehicleDocuments ?? [])],
-        }));
+        set((state) => {
+          const nextDocs = [doc, ...(state.vehicleDocuments ?? [])];
+          syncAllCompanionCollections(state.authUser, {
+            serviceRecords: state.serviceRecords,
+            symptomLogs: state.symptomLogs,
+            vehicleDocuments: nextDocs,
+          });
+          return { vehicleDocuments: nextDocs };
+        });
       },
 
       deleteVehicleDocument: (id) => {
-        set((state) => ({
-          vehicleDocuments: (state.vehicleDocuments ?? []).filter((item) => item.id !== id),
-        }));
+        set((state) => {
+          const nextDocs = (state.vehicleDocuments ?? []).filter((item) => item.id !== id);
+          syncAllCompanionCollections(state.authUser, {
+            serviceRecords: state.serviceRecords,
+            symptomLogs: state.symptomLogs,
+            vehicleDocuments: nextDocs,
+          });
+          return { vehicleDocuments: nextDocs };
+        });
       },
 
       toggleChecklistItem: (checklistId) => {
@@ -619,10 +823,22 @@ export const useCompanionStore = create<CompanionState>()(
 );
 
 if (typeof window !== 'undefined') {
-  void syncAllToBackend(API_BASE_URL);
-  initAutoRakhshSync(API_BASE_URL);
+  void syncAllToBackend(API_BASE_URL).then(() => {
+    const authUser = useCompanionStore.getState().authUser;
+    if (authUser && authUser.method !== 'guest') {
+      void useCompanionStore.getState().pullFromBackend(resolveUserId(authUser));
+    }
+  });
+  initAutoRakhshSync(API_BASE_URL, () => {
+    const authUser = useCompanionStore.getState().authUser;
+    if (authUser && authUser.method !== 'guest') {
+      void useCompanionStore.getState().pullFromBackend(resolveUserId(authUser));
+    }
+  });
 }
 
 export function getChecklistAllIds(): string[] {
   return TRIP_CHECKLIST_TEMPLATES.map((t) => t.id);
 }
+
+export type { RakhshVehicle };

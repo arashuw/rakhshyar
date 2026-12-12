@@ -62,6 +62,7 @@ function GoogleIcon() {
 
 export function CompanionOnboarding() {
   const completeOnboarding = useCompanionStore((s) => s.completeOnboarding);
+  const pullFromBackend = useCompanionStore((s) => s.pullFromBackend);
 
   const [step, setStep] = useState<OnboardingStep>('auth');
   const [pendingUser, setPendingUser] = useState<CompanionAuthUser | null>(null);
@@ -154,13 +155,17 @@ export function CompanionOnboarding() {
 
     setProfileError('');
     const fullName = `${fName} ${lName}`;
-    setPendingUser({
+    const nextUser: CompanionAuthUser = {
       ...pendingUser,
       firstName: fName,
       lastName: lName,
       age: parsedAge,
       displayName: fullName,
-    });
+    };
+    setPendingUser(nextUser);
+    if (nextUser.method !== 'guest' && nextUser.identifier) {
+      void pullFromBackend(nextUser.identifier);
+    }
     setStep('has-car');
   };
 
@@ -170,6 +175,9 @@ export function CompanionOnboarding() {
       authUser: pendingUser,
       hasCar: false,
     });
+    if (pendingUser.method !== 'guest' && pendingUser.identifier) {
+      void pullFromBackend(pendingUser.identifier);
+    }
   };
 
   const handleFinishWithVehicle = (e: React.FormEvent) => {
@@ -186,6 +194,9 @@ export function CompanionOnboarding() {
         monthlyKmEstimate,
       },
     });
+    if (pendingUser.method !== 'guest' && pendingUser.identifier) {
+      void pullFromBackend(pendingUser.identifier);
+    }
   };
 
   const handleFinishWithSample = () => {
@@ -540,7 +551,6 @@ export function CompanionOnboarding() {
               </div>
             </div>
 
-            {/* میزان کارکرد ماهانه برای تخمین هوشمند */}
             <div className="space-y-1.5">
               <label className="text-[11px] font-medium text-[#9c9ea4]">
                 ۳. میانگین رانندگی ماهانه (برای یادآور ماهانه)

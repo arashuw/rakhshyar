@@ -25,3 +25,13 @@ dist-ssr
 .idea
 .DS_Store
 Thumbs.db
+
+# backend 
+
+backend/rakhshyar.db
+backend/rakhshyar.db-wal
+backend/rakhshyar.db-shm
+backend/__pycache__/
+__pycache__/
+*.py[cod]
+*.tsbuildinfo

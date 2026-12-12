@@ -19,13 +19,115 @@ export interface RakhshOwnerProfile {
   has_vehicle?: boolean;
 }
 
+export interface CompanionSyncPayload {
+  user_id: string;
+  serviceRecords?: unknown[];
+  symptomLogs?: unknown[];
+  vehicleDocuments?: unknown[];
+}
+
+export interface BackendUserState {
+  user: {
+    id: string;
+    email?: string | null;
+    full_name: string;
+    phone_number?: string | null;
+    updated_at?: string;
+  } | null;
+  vehicles: Array<{
+    client_id: string;
+    user_id: string;
+    brand: string;
+    model: string;
+    engine_type?: string | null;
+    production_year?: number | null;
+    mileage_km?: number | null;
+    technical_notes?: string | null;
+    updated_at: string;
+  }>;
+  serviceRecords: Array<{
+    id: string;
+    vehicle_id: string;
+    template_id: string;
+    service_title: string;
+    done_at_km: number;
+    done_at_date: string;
+    recorded_at: string;
+    cost_toman: number;
+    note?: string | null;
+    updated_at?: string;
+  }>;
+  symptomLogs: Array<{
+    id: string;
+    vehicle_id: string;
+    title: string;
+    category: string;
+    km_at_log: number;
+    date: string;
+    cost_toman?: number | null;
+    notes?: string | null;
+    updated_at?: string;
+  }>;
+  vehicleDocuments: Array<{
+    id: string;
+    vehicle_id: string;
+    doc_type: string;
+    title: string;
+    provider?: string | null;
+    expiry_jalali: string;
+    cost_toman?: number | null;
+    note?: string | null;
+    updated_at?: string;
+  }>;
+}
+
+export interface SyncStatusSnapshot {
+  online: boolean;
+  hasPending: boolean;
+  lastSyncedAt: string | null;
+}
+
 const VEHICLES_KEY = 'rakhshyar_vehicles_v1';
 const PROFILE_KEY = 'rakhshyar_owner_profile_v1';
+const PENDING_COMPANION_KEY = 'rakhshyar_pending_companion_v1';
+const LAST_SYNC_KEY = 'rakhshyar_last_synced_at_v1';
 const DEFAULT_API_URL = 'http://127.0.0.1:8000';
 
 function sanitizeText(value: string | undefined, maxLength: number): string {
   if (!value) return '';
   return value.replace(/[<>]/g, '').trim().slice(0, maxLength);
+}
+
+export function markSyncedNow(): void {
+  try {
+    localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+  } catch {
+    // نادیده گرفتن خطای احتمالی دسترسی به localStorage
+  }
+}
+
+export function getSyncStatusSnapshot(): SyncStatusSnapshot {
+  const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+  let hasPending = false;
+  let lastSyncedAt: string | null = null;
+
+  try {
+    lastSyncedAt = localStorage.getItem(LAST_SYNC_KEY);
+    if (localStorage.getItem(PENDING_COMPANION_KEY)) {
+      hasPending = true;
+    }
+    const rawVehicles = localStorage.getItem(VEHICLES_KEY);
+    if (rawVehicles) {
+      const list = JSON.parse(rawVehicles) as Array<{ sync_status?: string }>;
+      if (list.some((v) => v.sync_status === 'pending')) {
+        hasPending = true;
+      }
+    }
+  } catch {
+    // نادیده گرفتن خطای خواندن حافظه
+  }
+
+  return { online, hasPending, lastSyncedAt };
 }
 
 export function saveOwnerProfileLocal(profile: RakhshOwnerProfile): RakhshOwnerProfile {
@@ -90,6 +192,63 @@ export function saveVehicleOfflineFirst(
   return record;
 }
 
+export function queueCompanionSyncPayload(payload: CompanionSyncPayload): void {
+  try {
+    const cleanUserId = sanitizeText(payload.user_id, 120);
+    if (!cleanUserId) return;
+    localStorage.setItem(
+      PENDING_COMPANION_KEY,
+      JSON.stringify({
+        user_id: cleanUserId,
+        serviceRecords: payload.serviceRecords ?? [],
+        symptomLogs: payload.symptomLogs ?? [],
+        vehicleDocuments: payload.vehicleDocuments ?? [],
+      })
+    );
+  } catch {
+    // نادیده گرفتن خطاهای احتمالی سهمیه localStorage
+  }
+}
+
+export async function syncCompanionRecordsToBackend(
+  payload: CompanionSyncPayload,
+  apiEndpoint: string = DEFAULT_API_URL
+): Promise<boolean> {
+  queueCompanionSyncPayload(payload);
+  if (!navigator.onLine) return false;
+
+  try {
+    const res = await fetch(`${apiEndpoint}/companion/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return false;
+    localStorage.removeItem(PENDING_COMPANION_KEY);
+    markSyncedNow();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function pullStateFromBackend(
+  userId: string,
+  apiEndpoint: string = DEFAULT_API_URL
+): Promise<BackendUserState | null> {
+  const cleanUserId = sanitizeText(userId, 120);
+  if (!cleanUserId || !navigator.onLine) return null;
+
+  try {
+    const res = await fetch(`${apiEndpoint}/users/${encodeURIComponent(cleanUserId)}/state`);
+    if (!res.ok) return null;
+    markSyncedNow();
+    return (await res.json()) as BackendUserState;
+  } catch {
+    return null;
+  }
+}
+
 export async function syncAllToBackend(
   apiEndpoint: string = DEFAULT_API_URL
 ): Promise<{ syncedCount: number; online: boolean }> {
@@ -100,44 +259,69 @@ export async function syncAllToBackend(
   const profile = getOwnerProfileLocal();
   if (profile) {
     try {
-      await fetch(`${apiEndpoint}/users/profile`, {
+      const profileRes = await fetch(`${apiEndpoint}/users/profile`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(profile),
       });
+      if (!profileRes.ok) {
+        return { syncedCount: 0, online: false };
+      }
     } catch {
       return { syncedCount: 0, online: false };
     }
   }
 
-  const raw = localStorage.getItem(VEHICLES_KEY);
-  if (!raw) return { syncedCount: 0, online: true };
-
-  const all: RakhshVehicle[] = JSON.parse(raw);
-  const pending = all.filter((v) => v.sync_status === 'pending');
-  if (pending.length === 0) return { syncedCount: 0, online: true };
+  let totalSynced = 0;
 
   try {
-    const response = await fetch(`${apiEndpoint}/vehicles/sync`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ vehicles: pending }),
-    });
+    const raw = localStorage.getItem(VEHICLES_KEY);
+    if (raw) {
+      const all: RakhshVehicle[] = JSON.parse(raw);
+      const pending = all.filter((v) => v.sync_status === 'pending');
+      if (pending.length > 0) {
+        const response = await fetch(`${apiEndpoint}/vehicles/sync`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vehicles: pending }),
+        });
 
-    if (!response.ok) {
-      return { syncedCount: 0, online: false };
+        if (!response.ok) {
+          return { syncedCount: 0, online: false };
+        }
+
+        const syncedIds = new Set(pending.map((p) => p.client_id));
+        const updated = all.map((item) =>
+          syncedIds.has(item.client_id) ? { ...item, sync_status: 'synced' as const } : item
+        );
+        localStorage.setItem(VEHICLES_KEY, JSON.stringify(updated));
+        totalSynced += pending.length;
+      }
     }
-
-    const syncedIds = new Set(pending.map((p) => p.client_id));
-    const updated = all.map((item) =>
-      syncedIds.has(item.client_id) ? { ...item, sync_status: 'synced' as const } : item
-    );
-
-    localStorage.setItem(VEHICLES_KEY, JSON.stringify(updated));
-    return { syncedCount: pending.length, online: true };
   } catch {
     return { syncedCount: 0, online: false };
   }
+
+  try {
+    const pendingCompRaw = localStorage.getItem(PENDING_COMPANION_KEY);
+    if (pendingCompRaw) {
+      const pendingComp = JSON.parse(pendingCompRaw) as CompanionSyncPayload;
+      const compRes = await fetch(`${apiEndpoint}/companion/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(pendingComp),
+      });
+      if (compRes.ok) {
+        localStorage.removeItem(PENDING_COMPANION_KEY);
+        totalSynced += 1;
+      }
+    }
+  } catch {
+    // در صورت قطعی شبکه در صف باقی می‌ماند
+  }
+
+  markSyncedNow();
+  return { syncedCount: totalSynced, online: true };
 }
 
 export function initAutoRakhshSync(
