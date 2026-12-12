@@ -20,6 +20,7 @@ import {
   useCompanionStore,
   type CompanionAuthUser,
 } from '../../store/useCompanionStore';
+import { pullStateFromBackend } from '../../lib/rakhshStorage';
 import { toPersianDigits } from '../../utils/persianFormat';
 
 type OnboardingStep = 'auth' | 'otp' | 'profile' | 'has-car' | 'vehicle';
@@ -66,6 +67,7 @@ export function CompanionOnboarding() {
 
   const [step, setStep] = useState<OnboardingStep>('auth');
   const [pendingUser, setPendingUser] = useState<CompanionAuthUser | null>(null);
+  const [isCheckingUser, setIsCheckingUser] = useState(false);
 
   const [phoneInput, setPhoneInput] = useState('');
   const [phoneError, setPhoneError] = useState('');
@@ -102,19 +104,56 @@ export function CompanionOnboarding() {
     setStep('otp');
   };
 
-  const handleVerifyOtp = (e: React.FormEvent) => {
+  const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedOtp = normalizeDigits(otpInput);
     if (cleanedOtp.length < 4) {
       setOtpError('کد تایید ۴ رقمی را وارد کنید (کد آزمایشی: ۱۲۳۴).');
       return;
     }
+
     const cleanPhone = normalizeDigits(phoneInput);
-    setPendingUser({
+    const baseUser: CompanionAuthUser = {
       method: 'phone',
       identifier: cleanPhone,
       displayName: toPersianDigits(cleanPhone),
-    });
+    };
+
+    setIsCheckingUser(true);
+    try {
+      const remoteState = await pullStateFromBackend(cleanPhone);
+      const existingName = remoteState?.user?.full_name?.trim();
+      const hasExistingVehicles = (remoteState?.vehicles?.length ?? 0) > 0;
+
+      if (existingName && existingName !== 'کاربر رخش‌یار') {
+        const parts = existingName.split(/\s+/);
+        const fName = parts[0] || existingName;
+        const lName = parts.slice(1).join(' ');
+        const hydratedUser: CompanionAuthUser = {
+          ...baseUser,
+          firstName: fName,
+          lastName: lName,
+          displayName: existingName,
+        };
+        setPendingUser(hydratedUser);
+        void pullFromBackend(cleanPhone);
+
+        if (hasExistingVehicles) {
+          completeOnboarding({
+            authUser: hydratedUser,
+            hasCar: true,
+          });
+          return;
+        }
+
+        setStep('has-car');
+        return;
+      }
+    } finally {
+      setIsCheckingUser(false);
+    }
+
+    setPendingUser(baseUser);
     setStep('profile');
   };
 
@@ -338,9 +377,10 @@ export function CompanionOnboarding() {
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-[#d97724] py-2.5 text-xs font-medium text-white hover:bg-[#c2661c]"
+              disabled={isCheckingUser}
+              className="w-full rounded-xl bg-[#d97724] py-2.5 text-xs font-medium text-white hover:bg-[#c2661c] disabled:opacity-60"
             >
-              تایید و ادامه
+              {isCheckingUser ? 'در حال بررسی حساب...' : 'تایید و ادامه'}
             </button>
           </form>
 
