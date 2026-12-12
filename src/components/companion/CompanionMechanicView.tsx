@@ -29,6 +29,7 @@ import {
   type VehicleBrand,
 } from '../../data/companionMechanicData';
 import { getVehicleEstimatedKm, useCompanionStore } from '../../store/useCompanionStore';
+import { getSyncStatusSnapshot, syncAllToBackend } from '../../lib/rakhshStorage';
 import { toPersianDigits } from '../../utils/persianFormat';
 import type { LessonId } from '../../store/useSimulationStore';
 import { DashboardLightsGuide } from './DashboardLightsGuide';
@@ -228,6 +229,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
   const [activeTab, setActiveTab] = useState<CompanionTab>(
     vehicles.length === 0 ? 'dashboard' : 'services'
   );
+  const [syncTick, setSyncTick] = useState(0);
 
   useEffect(() => {
     if (hasCompletedOnboarding && vehicles.length === 0) {
@@ -628,13 +630,38 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
               </div>
               <div className="min-w-0">
                 <h1 className="text-sm font-medium text-[#ececee] sm:text-base">رخش‌یار</h1>
-                <p className="truncate text-[11px] text-[#9c9ea4]">
-                  دستیار هوشمند خودرو 
-                </p>
+                <p className="truncate text-[11px] text-[#9c9ea4]">دستیار هوشمند خودرو</p>
               </div>
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  await syncAllToBackend();
+                  const storeState = useCompanionStore.getState();
+                  const ownerId = storeState.authUser?.identifier;
+                  if (ownerId && storeState.authUser?.method !== 'guest') {
+                    await storeState.pullFromBackend(ownerId);
+                  }
+                  setSyncTick((t) => t + 1);
+                }}
+                title="همگام‌سازی وضعیت با سرور"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-[#121314] px-2 py-1.5 text-[10px] text-[#9c9ea4] transition-colors hover:border-white/25 hover:text-[#ececee]"
+              >
+                {(() => {
+                  void syncTick;
+                  const snap = getSyncStatusSnapshot();
+                  if (!snap.online) {
+                    return <span className="text-amber-400">آفلاین</span>;
+                  }
+                  if (snap.hasPending) {
+                    return <span className="text-[#38bdf8]">در صف همگام‌سازی</span>;
+                  }
+                  return <span className="text-emerald-400">همگام</span>;
+                })()}
+              </button>
+
               {isEditingVehicles && (
                 <button
                   type="button"
@@ -1067,7 +1094,9 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
       </SmoothCollapse>
 
       {/* نوار یادآورهای هوشمند */}
-      <SmoothCollapse isOpen={activeTab !== 'dashboard' && Boolean(activeVehicle) && urgentReminders.length > 0}>
+      <SmoothCollapse
+        isOpen={activeTab !== 'dashboard' && Boolean(activeVehicle) && urgentReminders.length > 0}
+      >
         {activeVehicle && (
           <div className="space-y-1.5 rounded-xl border border-[#d97724]/30 bg-[#d97724]/10 p-3">
             <div className="flex items-center gap-2 text-xs font-medium text-[#f59e0b]">
