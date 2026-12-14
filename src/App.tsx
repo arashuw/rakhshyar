@@ -104,7 +104,7 @@ export function App() {
               <Wrench size={14} strokeWidth={1.5} />
             </div>
             <span className="truncate text-xs font-medium text-[#ececee] sm:text-sm">
-              {SHOW_COMPANION_FEATURE ? 'رخش‌یار' : 'رخش‌یار · کارگاه مکانیک'}
+              {SHOW_COMPANION_FEATURE ? 'رخش‌نیک' : 'رخش‌نیک · کارگاه مکانیک'}
             </span>
           </div>
         </div>
@@ -251,12 +251,12 @@ export function App() {
             )}
 
             <section
-              aria-label="سامانه‌های کارگاه رخش‌یار"
+              aria-label="سامانه‌های کارگاه رخش‌نیک"
               className="mt-4 rounded-xl border border-white/10 bg-[#121314] px-3.5 py-3 text-right text-xs text-zinc-300"
             >
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="font-semibold text-[#d97724]">
-                  سامانه‌های شبیه‌ساز رخش‌یار
+                  سامانه‌های شبیه‌ساز رخش‌نیک
                 </span>
                 <span className="text-[11px] text-zinc-400">آموزش تعاملی سه‌بعدی</span>
               </div>

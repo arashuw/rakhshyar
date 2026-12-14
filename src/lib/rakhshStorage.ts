@@ -98,6 +98,49 @@ function sanitizeText(value: string | undefined, maxLength: number): string {
   return value.replace(/[<>]/g, '').trim().slice(0, maxLength);
 }
 
+function mapPayloadForBackend(payload: CompanionSyncPayload) {
+  const nowIso = new Date().toISOString();
+  const todayIso = nowIso.slice(0, 10);
+  const services = (payload.serviceRecords ?? []) as Array<Record<string, unknown>>;
+  const symptoms = (payload.symptomLogs ?? []) as Array<Record<string, unknown>>;
+  const docs = (payload.vehicleDocuments ?? []) as Array<Record<string, unknown>>;
+
+  return {
+    user_id: sanitizeText(payload.user_id, 120),
+    service_records: services.map((r) => ({
+      id: String(r.id ?? ''),
+      vehicle_id: String(r.vehicle_id ?? r.vehicleId ?? ''),
+      title: String(r.title ?? r.service_title ?? r.serviceTitle ?? 'سرویس خودرو'),
+      category: String(r.category ?? r.template_id ?? r.templateId ?? 'سرویس'),
+      date_label: String(r.date_label ?? r.done_at_date ?? r.doneAtDate ?? todayIso),
+      km_at_service: Number(r.km_at_service ?? r.done_at_km ?? r.doneAtKm ?? 0),
+      cost_toman: Number(r.cost_toman ?? r.costToman ?? 0),
+      notes: (r.notes ?? r.note ?? null) as string | null,
+      updated_at: String(r.updated_at ?? r.updatedAt ?? nowIso),
+    })),
+    symptom_logs: symptoms.map((s) => ({
+      id: String(s.id ?? ''),
+      vehicle_id: (s.vehicle_id ?? s.vehicleId ?? null) as string | null,
+      title: String(s.title ?? 'یادداشت خودرو'),
+      severity: String(s.severity ?? s.category ?? 'عمومی'),
+      date_label: String(s.date_label ?? s.date ?? todayIso),
+      notes: (s.notes ?? null) as string | null,
+      updated_at: String(s.updated_at ?? s.updatedAt ?? nowIso),
+    })),
+    vehicle_documents: docs.map((d) => ({
+      id: String(d.id ?? ''),
+      vehicle_id: String(d.vehicle_id ?? d.vehicleId ?? ''),
+      doc_type: String(d.doc_type ?? d.docType ?? 'other'),
+      title: String(d.title ?? 'مدرک خودرو'),
+      expiry_date: String(d.expiry_date ?? d.expiry_jalali ?? d.expiryJalali ?? ''),
+      provider_or_ref: (d.provider_or_ref ?? d.provider ?? null) as string | null,
+      cost_toman: Number(d.cost_toman ?? d.costToman ?? 0),
+      notes: (d.notes ?? d.note ?? null) as string | null,
+      updated_at: String(d.updated_at ?? d.updatedAt ?? nowIso),
+    })),
+  };
+}
+
 export function markSyncedNow(): void {
   try {
     localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
@@ -133,7 +176,7 @@ export function getSyncStatusSnapshot(): SyncStatusSnapshot {
 export function saveOwnerProfileLocal(profile: RakhshOwnerProfile): RakhshOwnerProfile {
   const cleaned: RakhshOwnerProfile = {
     id: sanitizeText(profile.id, 120) || `user-${crypto.randomUUID().slice(0, 8)}`,
-    full_name: sanitizeText(profile.full_name, 100) || 'کاربر رخش‌یار',
+    full_name: sanitizeText(profile.full_name, 100) || 'کاربر رخش‌نیک',
     phone_number: sanitizeText(profile.phone_number, 20),
     email: sanitizeText(profile.email, 255) || undefined,
     has_vehicle: profile.has_vehicle,
@@ -221,7 +264,7 @@ export async function syncCompanionRecordsToBackend(
     const res = await fetch(`${apiEndpoint}/companion/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(mapPayloadForBackend(payload)),
     });
     if (!res.ok) return false;
     localStorage.removeItem(PENDING_COMPANION_KEY);
@@ -309,7 +352,7 @@ export async function syncAllToBackend(
       const compRes = await fetch(`${apiEndpoint}/companion/sync`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(pendingComp),
+        body: JSON.stringify(mapPayloadForBackend(pendingComp)),
       });
       if (compRes.ok) {
         localStorage.removeItem(PENDING_COMPANION_KEY);

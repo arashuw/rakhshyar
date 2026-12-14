@@ -11,7 +11,6 @@ import {
   FileText,
   Award,
   Maximize2,
-  Car,
   Wrench,
   LogOut,
   Share2,
@@ -30,6 +29,23 @@ interface VehicleDossierDrawerProps {
 }
 
 type DrawerTab = 'history' | 'documents' | 'health';
+
+function stripEngineCode(name: string): string {
+  return name.replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function getVehicleDisplayLabel(vehicle: { nickname: string; modelName: string }): string {
+  const cleanModel = stripEngineCode(vehicle.modelName);
+  const cleanNick = stripEngineCode(vehicle.nickname);
+
+  if (cleanModel === 'سایر خودروها' && cleanNick) {
+    return cleanNick;
+  }
+  if (!cleanNick || cleanNick === cleanModel) {
+    return cleanModel;
+  }
+  return `${cleanNick} · ${cleanModel}`;
+}
 
 function SmoothCollapse({ isOpen, children }: { isOpen: boolean; children: ReactNode }) {
   return (
@@ -333,7 +349,6 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
       const usedKm = Math.max(0, activeVehicle.currentKm - last.doneAtKm);
       const usedPercent = Math.min(100, Math.max(0, Math.round((usedKm / tpl.intervalKm) * 100)));
 
-      // تشخیص اینکه رکورد در همان زمان تعویض ثبت شده یا با تاخیر (خوداظهاری گذشته) وارد شده است
       const delayDays = Math.floor(
         (new Date(last.recordedAt || last.doneAtDate).getTime() -
           new Date(last.doneAtDate).getTime()) /
@@ -503,6 +518,14 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
     }
     ctx.restore();
 
+    const rawModel = stripEngineCode(activeVehicle.modelName);
+    const cleanNickname = stripEngineCode(activeVehicle.nickname);
+    const cleanModelName = rawModel === 'سایر خودروها' && cleanNickname ? cleanNickname : rawModel;
+    const subHeaderText =
+      cleanNickname && cleanNickname !== cleanModelName
+        ? `${cleanNickname}  |  سال ساخت: ${activeVehicle.yearLabel}  |  مالک: ${ownerDisplayName}`
+        : `سال ساخت: ${activeVehicle.yearLabel}  |  مالک: ${ownerDisplayName}`;
+
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f59e0b';
     ctx.font = `600 32px ${fontFamily}`;
@@ -510,15 +533,11 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
 
     ctx.fillStyle = '#ffffff';
     ctx.font = `700 58px ${fontFamily}`;
-    ctx.fillText(activeVehicle.modelName, width - margin - 52, 245);
+    ctx.fillText(cleanModelName, width - margin - 52, 245);
 
     ctx.fillStyle = '#b4b7bf';
     ctx.font = `400 34px ${fontFamily}`;
-    ctx.fillText(
-      `${activeVehicle.nickname}  |  سال ساخت: ${activeVehicle.yearLabel}  |  مالک: ${ownerDisplayName}`,
-      width - margin - 52,
-      305
-    );
+    ctx.fillText(subHeaderText, width - margin - 52, 305);
 
     const badgeW = 430;
     const badgeH = 260;
@@ -830,7 +849,8 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
     try {
       const canvas = await renderHighResReportCanvas();
       const pdfBlob = buildPdfBlobFromCanvas(canvas);
-      const fileName = `گزارش-سلامت-${activeVehicle.nickname || 'خودرو'}.pdf`;
+      const cleanName = stripEngineCode(activeVehicle.nickname || activeVehicle.modelName || 'خودرو');
+      const fileName = `گزارش-سلامت-${cleanName}.pdf`;
 
       const url = URL.createObjectURL(pdfBlob);
       const link = document.createElement('a');
@@ -857,9 +877,11 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
     try {
       const canvas = await renderHighResReportCanvas();
       const pdfBlob = buildPdfBlobFromCanvas(canvas);
+      const cleanModel = stripEngineCode(activeVehicle.modelName);
+      const cleanName = stripEngineCode(activeVehicle.nickname || cleanModel || 'خودرو');
       const pdfFile = new File(
         [pdfBlob],
-        `گزارش-سلامت-${activeVehicle.nickname || 'خودرو'}.pdf`,
+        `گزارش-سلامت-${cleanName}.pdf`,
         { type: 'application/pdf' }
       );
 
@@ -869,8 +891,8 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
         navigator.canShare?.({ files: [pdfFile] })
       ) {
         await navigator.share({
-          title: `گزارش سلامت ${activeVehicle.modelName}`,
-          text: `گزارش سلامت و سوابق سرویس ${activeVehicle.modelName}`,
+          title: `گزارش سلامت ${cleanModel}`,
+          text: `گزارش سلامت و سوابق سرویس ${cleanModel}`,
           files: [pdfFile],
         });
         setActionFeedback('گزارش سلامت ارسال شد');
@@ -888,7 +910,7 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
           navigator.canShare?.({ files: [pngFile] })
         ) {
           await navigator.share({
-            title: `گزارش سلامت ${activeVehicle.modelName}`,
+            title: `گزارش سلامت ${cleanModel}`,
             files: [pngFile],
           });
           setActionFeedback('گزارش سلامت ارسال شد');
@@ -907,6 +929,9 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
   const renderHealthCard = () => {
     if (!activeVehicle) return null;
 
+    const cleanModel = stripEngineCode(activeVehicle.modelName);
+    const cleanNick = stripEngineCode(activeVehicle.nickname);
+
     return (
       <div className="overflow-hidden rounded-2xl border border-[#d97724]/40 bg-[#f8f7f4] text-[#111827] shadow-xl">
         <div className="border-t-4 border-[#d97724] bg-gradient-to-l from-[#141518] to-[#21242a] p-4 text-white">
@@ -916,9 +941,11 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
                 <FileText size={12} />
                 <span>گزارش وضعیت فنی و سوابق خودرو</span>
               </div>
-              <div className="text-sm font-bold text-white">{activeVehicle.modelName}</div>
+              <div className="text-sm font-bold text-white">{cleanModel}</div>
               <div className="text-[11px] text-[#b4b7bf]">
-                {activeVehicle.nickname} · مدل {activeVehicle.yearLabel}
+                {cleanNick && cleanNick !== cleanModel
+                  ? `${cleanNick} · مدل ${activeVehicle.yearLabel}`
+                  : `مدل ${activeVehicle.yearLabel}`}
               </div>
             </div>
 
@@ -1121,9 +1148,7 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
           <div className="min-w-0">
             <div className="text-sm font-medium text-[#ececee]">پرونده و سوابق خودرو</div>
             <div className="truncate text-[11px] text-[#9c9ea4]">
-              {activeVehicle
-                ? `${activeVehicle.nickname} · ${activeVehicle.modelName}`
-                : 'بدون خودروی ثبت‌شده'}
+              {activeVehicle ? getVehicleDisplayLabel(activeVehicle) : 'بدون خودروی ثبت‌شده'}
             </div>
           </div>
           <button

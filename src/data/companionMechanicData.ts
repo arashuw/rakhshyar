@@ -323,7 +323,7 @@ export const VEHICLE_PRESETS: VehiclePreset[] = [
   {
     id: 'other-car',
     brand: 'سایر',
-    modelName: 'سایر خودروها (استاندارد عمومی)',
+    modelName: 'سایر خودروها',
     powertrainNote: 'بر اساس استانداردهای عمومی نگهداری خودرو تنظیم شده است',
   },
 ];

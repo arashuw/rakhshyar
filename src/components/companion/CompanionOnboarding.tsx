@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Car,
   Smartphone,
@@ -23,7 +23,43 @@ import {
 import { pullStateFromBackend } from '../../lib/rakhshStorage';
 import { toPersianDigits } from '../../utils/persianFormat';
 
+declare global {
+  interface Window {
+    google?: {
+      accounts: {
+        id: {
+          initialize: (config: {
+            client_id: string;
+            callback: (response: { credential?: string }) => void;
+          }) => void;
+          prompt: (
+            momentListener?: (notification: {
+              isNotDisplayed: () => boolean;
+              isSkippedMoment: () => boolean;
+            }) => void
+          ) => void;
+          renderButton: (
+            element: HTMLElement,
+            options: {
+              theme?: 'outline' | 'filled_blue' | 'filled_black';
+              size?: 'large' | 'medium' | 'small';
+              width?: number;
+              text?: 'continue_with' | 'signin_with' | 'signup_with';
+            }
+          ) => void;
+        };
+      };
+    };
+  }
+}
+
 type OnboardingStep = 'auth' | 'otp' | 'profile' | 'has-car' | 'vehicle';
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') ||
+  'http://127.0.0.1:8000';
+
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
 
 const USAGE_RATES = [
   { value: 1000, label: 'کم‌کار', sub: '۱,۰۰۰ کیلومتر/ماه' },
@@ -38,35 +74,13 @@ function normalizeDigits(input: string): string {
     .replace(/\D/g, '');
 }
 
-function GoogleIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0">
-      <path
-        fill="#EA4335"
-        d="M12 5c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 1.19 14.97 0 12 0 7.31 0 3.25 2.69 1.25 6.61l3.66 2.84C5.78 6.86 8.63 5 12 5z"
-      />
-      <path
-        fill="#4285F4"
-        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.71 2.88c2.17-2 3.71-4.95 3.71-8.7z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M4.91 14.55c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09L1.25 7.53C.45 9.13 0 10.91 0 12.46s.45 3.33 1.25 4.93l3.66-2.84z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.71-2.88c-1.08.72-2.45 1.16-4.22 1.16-3.37 0-6.22-1.86-7.09-4.45l-3.66 2.84C3.25 21.31 7.31 24 12 24z"
-      />
-    </svg>
-  );
-}
-
 export function CompanionOnboarding() {
   const completeOnboarding = useCompanionStore((s) => s.completeOnboarding);
   const pullFromBackend = useCompanionStore((s) => s.pullFromBackend);
 
   const [step, setStep] = useState<OnboardingStep>('auth');
   const [pendingUser, setPendingUser] = useState<CompanionAuthUser | null>(null);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isCheckingUser, setIsCheckingUser] = useState(false);
 
   const [phoneInput, setPhoneInput] = useState('');
@@ -86,46 +100,222 @@ export function CompanionOnboarding() {
   const [currentKm, setCurrentKm] = useState('50000');
   const [monthlyKmEstimate, setMonthlyKmEstimate] = useState<number>(2000);
 
+  const googleBtnRef = useRef<HTMLDivElement | null>(null);
+  const googleInitializedRef = useRef(false);
+
   const brandModels = useMemo(
     () => VEHICLE_PRESETS.filter((p) => p.brand === selectedBrand),
     [selectedBrand]
   );
 
-  const handleSendOtp = (e: React.FormEvent) => {
+  const handleGoogleCredential = async (credential: string) => {
+    setPhoneError('');
+    setIsCheckingUser(true);
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/google`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential }),
+      });
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok || !data?.user?.id) {
+        setPhoneError(data?.detail || 'ورود با حساب گوگل ناموفق بود.');
+        return;
+      }
+
+      const googleUserId: string = data.user.id;
+      const googleEmail: string | undefined = data.user.email || undefined;
+
+      const remoteState = await pullStateFromBackend(googleUserId, API_BASE_URL);
+      const rawName: string = (
+        remoteState?.user?.full_name ||
+        data.user.full_name ||
+        ''
+      ).trim();
+
+      const hasValidName = Boolean(rawName && rawName !== 'کاربر رخش‌نیک');
+      const hasExistingVehicles = (remoteState?.vehicles?.length ?? 0) > 0;
+
+      const parts = hasValidName ? rawName.split(/\s+/) : [];
+      const fName = parts[0] || '';
+      const lName = parts.slice(1).join(' ');
+
+      setFirstName(fName);
+      setLastName(lName);
+      setProfileError('');
+
+      const baseUser: CompanionAuthUser = {
+        method: 'google',
+        identifier: googleUserId,
+        email: googleEmail,
+        firstName: fName || undefined,
+        lastName: lName || undefined,
+        displayName: hasValidName ? rawName : googleEmail || 'کاربر گوگل',
+      };
+
+      setPendingUser(baseUser);
+      void pullFromBackend(googleUserId);
+
+      if (hasValidName && hasExistingVehicles) {
+        completeOnboarding({
+          authUser: baseUser,
+          hasCar: true,
+          skipVehicleCreation: true,
+        });
+        return;
+      }
+
+      if (hasValidName) {
+        setStep('has-car');
+        return;
+      }
+
+      setStep('profile');
+    } catch {
+      setPhoneError('ارتباط با سرور بک‌اند برقرار نشد.');
+    } finally {
+      setIsCheckingUser(false);
+    }
+  };
+
+  useEffect(() => {
+    if (step !== 'auth' || !GOOGLE_CLIENT_ID) return;
+
+    const initGoogle = () => {
+      if (!window.google || !googleBtnRef.current) return;
+      if (!googleInitializedRef.current) {
+        window.google.accounts.id.initialize({
+          client_id: GOOGLE_CLIENT_ID,
+          callback: (response) => {
+            if (response.credential) {
+              void handleGoogleCredential(response.credential);
+            }
+          },
+        });
+        googleInitializedRef.current = true;
+      }
+      googleBtnRef.current.innerHTML = '';
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'filled_black',
+        size: 'large',
+        text: 'continue_with',
+        width: 320,
+      });
+    };
+
+    if (window.google) {
+      initGoogle();
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = initGoogle;
+    document.head.appendChild(script);
+  }, [step]);
+
+  const handleGoogleClick = () => {
+    setPhoneError('');
+    if (!GOOGLE_CLIENT_ID) {
+      setPhoneError('VITE_GOOGLE_CLIENT_ID در فایل محیطی تنظیم نشده است.');
+      return;
+    }
+
+    if (!window.google?.accounts?.id) {
+      setPhoneError('سرویس ورود گوگل هنوز لود نشده است، لحظه‌ای صبر کنید.');
+      return;
+    }
+
+    const fallbackBtn = googleBtnRef.current?.querySelector(
+      'div[role="button"]'
+    ) as HTMLElement | null;
+
+    if (fallbackBtn) {
+      fallbackBtn.click();
+      return;
+    }
+
+    window.google.accounts.id.prompt((notification) => {
+      if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+        const btn = googleBtnRef.current?.querySelector(
+          'div[role="button"]'
+        ) as HTMLElement | null;
+        btn?.click();
+      }
+    });
+  };
+
+  const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = normalizeDigits(phoneInput);
     if (!/^09\d{9}$/.test(cleaned)) {
       setPhoneError('شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.');
       return;
     }
+
     setPhoneError('');
     setOtpInput('');
     setOtpError('');
-    setStep('otp');
+    setIsSendingOtp(true);
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/otp/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone_number: cleaned }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setPhoneError(data?.detail || 'ارسال کد تایید با خطا مواجه شد.');
+        return;
+      }
+      setStep('otp');
+    } catch {
+      setPhoneError('ارتباط با سرور برقرار نشد. وضعیت بک‌اند را بررسی کنید.');
+    } finally {
+      setIsSendingOtp(false);
+    }
   };
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanedOtp = normalizeDigits(otpInput);
-    if (cleanedOtp.length < 4) {
-      setOtpError('کد تایید ۴ رقمی را وارد کنید (کد آزمایشی: ۱۲۳۴).');
+    if (cleanedOtp.length !== 6) {
+      setOtpError('کد تایید ۶ رقمی را وارد کنید.');
       return;
     }
 
     const cleanPhone = normalizeDigits(phoneInput);
-    const baseUser: CompanionAuthUser = {
-      method: 'phone',
-      identifier: cleanPhone,
-      displayName: toPersianDigits(cleanPhone),
-    };
-
+    setOtpError('');
     setIsCheckingUser(true);
+
     try {
-      const remoteState = await pullStateFromBackend(cleanPhone);
+      const verifyRes = await fetch(`${API_BASE_URL}/auth/otp/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone_number: cleanPhone, code: cleanedOtp }),
+      });
+      const verifyData = await verifyRes.json().catch(() => null);
+      if (!verifyRes.ok || !verifyData?.verified) {
+        setOtpError(verifyData?.detail || 'کد تایید معتبر نیست.');
+        return;
+      }
+
+      const baseUser: CompanionAuthUser = {
+        method: 'phone',
+        identifier: cleanPhone,
+        displayName: toPersianDigits(cleanPhone),
+      };
+
+      const remoteState = await pullStateFromBackend(cleanPhone, API_BASE_URL);
       const existingName = remoteState?.user?.full_name?.trim();
       const hasExistingVehicles = (remoteState?.vehicles?.length ?? 0) > 0;
 
-      if (existingName && existingName !== 'کاربر رخش‌یار') {
+      if (existingName && existingName !== 'کاربر رخش‌نیک') {
         const parts = existingName.split(/\s+/);
         const fName = parts[0] || existingName;
         const lName = parts.slice(1).join(' ');
@@ -142,6 +332,7 @@ export function CompanionOnboarding() {
           completeOnboarding({
             authUser: hydratedUser,
             hasCar: true,
+            skipVehicleCreation: true,
           });
           return;
         }
@@ -149,21 +340,14 @@ export function CompanionOnboarding() {
         setStep('has-car');
         return;
       }
+
+      setPendingUser(baseUser);
+      setStep('profile');
+    } catch {
+      setOtpError('ارتباط با سرور برقرار نشد. مجدداً تلاش کنید.');
     } finally {
       setIsCheckingUser(false);
     }
-
-    setPendingUser(baseUser);
-    setStep('profile');
-  };
-
-  const handleGoogleLogin = () => {
-    setPendingUser({
-      method: 'google',
-      identifier: 'google-account',
-      displayName: 'حساب گوگل',
-    });
-    setStep('profile');
   };
 
   const handleGuestContinue = () => {
@@ -175,7 +359,7 @@ export function CompanionOnboarding() {
     setStep('has-car');
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingUser) return;
 
@@ -201,10 +385,30 @@ export function CompanionOnboarding() {
       age: parsedAge,
       displayName: fullName,
     };
+
     setPendingUser(nextUser);
+
     if (nextUser.method !== 'guest' && nextUser.identifier) {
+      const derivedEmail = nextUser.identifier.startsWith('google:')
+        ? nextUser.identifier.slice('google:'.length)
+        : nextUser.email || null;
+
+      try {
+        await fetch(`${API_BASE_URL}/users/profile`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: nextUser.identifier,
+            full_name: fullName,
+            email: derivedEmail,
+          }),
+        });
+      } catch {
+        // در صورت خطای شبکه، اطلاعات محلی حفظ می‌شود
+      }
       void pullFromBackend(nextUser.identifier);
     }
+
     setStep('has-car');
   };
 
@@ -252,7 +456,6 @@ export function CompanionOnboarding() {
       dir="rtl"
       className="mx-auto flex min-h-full max-w-md flex-col justify-center p-4 py-8 text-[#ececee]"
     >
-      {/* مرحله ۱: صفحه خوش‌آمدگویی و ورود */}
       {step === 'auth' && (
         <div className="space-y-5 rounded-2xl border border-white/[0.08] bg-[#18191b] p-5 shadow-xl">
           <div className="space-y-2.5 text-center">
@@ -283,14 +486,44 @@ export function CompanionOnboarding() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleGoogleLogin}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-white/15 bg-[#202225] py-2.5 text-xs font-medium text-[#ececee] transition-colors hover:border-white/25 hover:bg-[#272a2e]"
-          >
-            <GoogleIcon />
-            <span>ادامه با حساب گوگل</span>
-          </button>
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={handleGoogleClick}
+              disabled={isCheckingUser}
+              className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-white/[0.12] bg-[#121314] px-4 py-2.5 text-xs font-medium text-[#ececee] transition-all hover:border-[#d97724]/60 hover:bg-[#1e2024] active:scale-[0.99] disabled:opacity-60"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.27 14.29c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29A11.97 11.97 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                />
+              </svg>
+              <span>
+                {isCheckingUser ? 'در حال تایید حساب گوگل...' : 'ورود سریع با حساب گوگل'}
+              </span>
+            </button>
+
+            <div ref={googleBtnRef} className="hidden" aria-hidden="true" />
+
+            {!GOOGLE_CLIENT_ID && (
+              <div className="text-center text-[11px] text-amber-400">
+                VITE_GOOGLE_CLIENT_ID در فایل محیطی تنظیم نشده است.
+              </div>
+            )}
+          </div>
 
           <div className="flex items-center gap-3 text-[11px] text-[#686a70]">
             <div className="h-px flex-1 bg-white/[0.08]" />
@@ -321,9 +554,10 @@ export function CompanionOnboarding() {
 
             <button
               type="submit"
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#d97724] py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#c2661c]"
+              disabled={isSendingOtp}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#d97724] py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#c2661c] disabled:opacity-60"
             >
-              <span>دریافت کد تایید</span>
+              <span>{isSendingOtp ? 'در حال ارسال کد...' : 'دریافت کد تایید'}</span>
               <ArrowLeft size={14} />
             </button>
           </form>
@@ -340,13 +574,12 @@ export function CompanionOnboarding() {
         </div>
       )}
 
-      {/* مرحله ۱.۵: تایید کد پیامکی */}
       {step === 'otp' && (
         <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#18191b] p-5 shadow-xl">
           <div className="space-y-1">
             <h2 className="text-sm font-medium text-[#ececee]">کد تایید را وارد کنید</h2>
             <p className="text-xs text-[#9c9ea4]">
-              کد ۴ رقمی به شماره{' '}
+              کد ۶ رقمی تایید به شماره{' '}
               <strong dir="ltr" className="text-[#ececee]">
                 {toPersianDigits(normalizeDigits(phoneInput))}
               </strong>{' '}
@@ -354,23 +587,19 @@ export function CompanionOnboarding() {
             </p>
           </div>
 
-          <div className="rounded-lg border border-[#38bdf8]/30 bg-[#38bdf8]/10 px-3 py-2 text-[11px] text-[#38bdf8]">
-            حالت پیش‌نمایش: کد آزمایشی <strong>۱۲۳۴</strong> را وارد کنید.
-          </div>
-
           <form onSubmit={handleVerifyOtp} className="space-y-3">
             <input
               type="text"
               inputMode="numeric"
               dir="ltr"
-              maxLength={4}
-              placeholder="• • • •"
+              maxLength={6}
+              placeholder="• • • • • •"
               value={otpInput}
               onChange={(e) => {
                 setOtpInput(e.target.value);
                 if (otpError) setOtpError('');
               }}
-              className="w-full rounded-xl border border-white/10 bg-[#121314] py-2.5 text-center text-base font-medium tracking-[0.6em] text-[#ececee] outline-none focus:border-[#d97724]"
+              className="w-full rounded-xl border border-white/10 bg-[#121314] py-2.5 text-center text-base font-medium tracking-[0.45em] text-[#ececee] outline-none focus:border-[#d97724]"
             />
 
             {otpError && <div className="text-[11px] text-red-400">{otpError}</div>}
@@ -380,7 +609,7 @@ export function CompanionOnboarding() {
               disabled={isCheckingUser}
               className="w-full rounded-xl bg-[#d97724] py-2.5 text-xs font-medium text-white hover:bg-[#c2661c] disabled:opacity-60"
             >
-              {isCheckingUser ? 'در حال بررسی حساب...' : 'تایید و ادامه'}
+              {isCheckingUser ? 'در حال بررسی کد و حساب...' : 'تایید و ادامه'}
             </button>
           </form>
 
@@ -394,7 +623,6 @@ export function CompanionOnboarding() {
         </div>
       )}
 
-      {/* مرحله ۲: دریافت نام، نام خانوادگی و سن */}
       {step === 'profile' && (
         <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#18191b] p-5 shadow-xl">
           <div className="flex items-center gap-2.5 border-b border-white/[0.07] pb-3">
@@ -468,7 +696,6 @@ export function CompanionOnboarding() {
         </div>
       )}
 
-      {/* مرحله ۳: پرسش درباره داشتن یا نداشتن خودرو */}
       {step === 'has-car' && (
         <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#18191b] p-5 shadow-xl">
           <div className="space-y-1.5 text-center">
@@ -521,7 +748,6 @@ export function CompanionOnboarding() {
         </div>
       )}
 
-      {/* مرحله ۴: ثبت سریع خودروی کاربر */}
       {step === 'vehicle' && (
         <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#18191b] p-5 shadow-xl">
           <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
