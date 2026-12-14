@@ -35,3 +35,8 @@ backend/__pycache__/
 __pycache__/
 *.py[cod]
 *.tsbuildinfo
+*.db
+*.bk
+*.bak
+__pycache__/
+*.pyc

@@ -9,7 +9,7 @@ const rootElement = document.getElementById('root');
 if (rootElement) {
   createRoot(rootElement).render(
     <StrictMode>
-      <ErrorBoundary fallbackTitle="اختلال در بارگذاری سامانه رخش‌یار">
+      <ErrorBoundary fallbackTitle="اختلال در بارگذاری سامانه رخش‌نیک">
         <App />
       </ErrorBoundary>
     </StrictMode>

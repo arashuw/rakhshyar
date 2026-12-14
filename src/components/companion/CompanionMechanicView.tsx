@@ -58,6 +58,23 @@ const SYMPTOM_CATEGORIES = [
   'سایر',
 ];
 
+function stripEngineCode(name: string): string {
+  return name.replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function getVehicleDisplayLabel(vehicle: { nickname: string; modelName: string }): string {
+  const cleanModel = stripEngineCode(vehicle.modelName);
+  const cleanNick = stripEngineCode(vehicle.nickname);
+
+  if (cleanModel === 'سایر خودروها' && cleanNick) {
+    return cleanNick;
+  }
+  if (!cleanNick || cleanNick === cleanModel) {
+    return cleanModel;
+  }
+  return `${cleanNick} · ${cleanModel}`;
+}
+
 function SmoothCollapse({ isOpen, children }: { isOpen: boolean; children: ReactNode }) {
   return (
     <div
@@ -245,6 +262,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
   const [selectedBrand, setSelectedBrand] = useState<VehicleBrand>('ایران‌خودرو');
   const [newCarNickname, setNewCarNickname] = useState('');
   const [newCarPresetId, setNewCarPresetId] = useState(VEHICLE_PRESETS[0].id);
+  const [customModelName, setCustomModelName] = useState('');
   const [newCarYear, setNewCarYear] = useState('۱۴۰۲');
   const [newCarKm, setNewCarKm] = useState('45000');
   const [newCarMonthlyKm, setNewCarMonthlyKm] = useState<number>(2000);
@@ -489,14 +507,23 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
 
   const handleAddVehicle = (e: React.FormEvent) => {
     e.preventDefault();
+    const isOtherCar = selectedBrand === 'سایر' || newCarPresetId === 'other-car';
+    const trimmedCustom = customModelName.trim();
+    if (isOtherCar && !trimmedCustom) return;
+
+    const effectiveNickname = isOtherCar
+      ? newCarNickname.trim() || trimmedCustom
+      : newCarNickname.trim();
+
     addVehicle({
-      nickname: newCarNickname,
-      presetId: newCarPresetId,
+      nickname: effectiveNickname,
+      presetId: isOtherCar ? 'other-car' : newCarPresetId,
       yearLabel: newCarYear,
       currentKm: Number(newCarKm) || 0,
       monthlyKmEstimate: newCarMonthlyKm,
     });
     setNewCarNickname('');
+    setCustomModelName('');
     setShowAddVehicle(false);
     setIsEditingVehicles(false);
     setActiveTab('services');
@@ -629,7 +656,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
                 <Car size={17} />
               </div>
               <div className="min-w-0">
-                <h1 className="text-sm font-medium text-[#ececee] sm:text-base">رخش‌یار</h1>
+                <h1 className="text-sm font-medium text-[#ececee] sm:text-base">رخش‌نیک</h1>
                 <p className="truncate text-[11px] text-[#9c9ea4]">دستیار هوشمند خودرو</p>
               </div>
             </div>
@@ -714,7 +741,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
                             : 'border-white/[0.08] bg-[#121314] text-[#9c9ea4] hover:text-[#ececee]'
                         }`}
                       >
-                        {veh.nickname} · {veh.modelName}
+                        {getVehicleDisplayLabel(veh)}
                       </button>
 
                       {canDelete && (
@@ -724,7 +751,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
                             e.stopPropagation();
                             handleDeleteVehicle(veh.id);
                           }}
-                          aria-label={`حذف ${veh.nickname}`}
+                          aria-label={`حذف ${getVehicleDisplayLabel(veh)}`}
                           className="absolute -top-2 -left-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-[#18191b] bg-red-500 text-white shadow-md transition-transform hover:scale-110 active:scale-95"
                         >
                           <X size={11} strokeWidth={2.5} />
@@ -761,6 +788,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
                           setSelectedBrand(brand);
                           const firstModel = VEHICLE_PRESETS.find((p) => p.brand === brand);
                           if (firstModel) setNewCarPresetId(firstModel.id);
+                          setCustomModelName('');
                         }}
                         className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
                           active
@@ -776,26 +804,42 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-[#9c9ea4]">۲. انتخاب مدل خودرو</div>
-                <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
-                  {brandModels.map((model) => {
-                    const isSelected = newCarPresetId === model.id;
-                    return (
-                      <button
-                        key={model.id}
-                        type="button"
-                        onClick={() => setNewCarPresetId(model.id)}
-                        className={`rounded-lg border p-2 text-right transition-colors ${
-                          isSelected
-                            ? 'border-[#d97724] bg-[#202225] text-[#ececee]'
-                            : 'border-white/[0.06] bg-[#18191b] text-[#9c9ea4] hover:border-white/15 hover:text-[#ececee]'
-                        }`}
-                      >
-                        <div className="text-xs font-medium">{model.modelName}</div>
-                      </button>
-                    );
-                  })}
+                <div className="text-[11px] font-medium text-[#9c9ea4]">
+                  {selectedBrand === 'سایر'
+                    ? '۲. نام خودروی خود را وارد کنید'
+                    : '۲. انتخاب مدل خودرو'}
                 </div>
+
+                {selectedBrand === 'سایر' ? (
+                  <input
+                    type="text"
+                    required
+                    placeholder="مثلاً: مزدا ۳، جک S5، تیگو ۷..."
+                    value={customModelName}
+                    onChange={(e) => setCustomModelName(e.target.value)}
+                    className="w-full rounded-lg border border-[#d97724]/50 bg-[#18191b] px-3 py-2 text-xs text-[#ececee] outline-none focus:border-[#d97724]"
+                  />
+                ) : (
+                  <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {brandModels.map((model) => {
+                      const isSelected = newCarPresetId === model.id;
+                      return (
+                        <button
+                          key={model.id}
+                          type="button"
+                          onClick={() => setNewCarPresetId(model.id)}
+                          className={`rounded-lg border p-2 text-right transition-colors ${
+                            isSelected
+                              ? 'border-[#d97724] bg-[#202225] text-[#ececee]'
+                              : 'border-white/[0.06] bg-[#18191b] text-[#9c9ea4] hover:border-white/15 hover:text-[#ececee]'
+                          }`}
+                        >
+                          <div className="text-xs font-medium">{stripEngineCode(model.modelName)}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -1101,7 +1145,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
           <div className="space-y-1.5 rounded-xl border border-[#d97724]/30 bg-[#d97724]/10 p-3">
             <div className="flex items-center gap-2 text-xs font-medium text-[#f59e0b]">
               <BellRing size={14} />
-              <span>یادآورهای فعال برای {activeVehicle.nickname}</span>
+              <span>یادآورهای فعال برای {getVehicleDisplayLabel(activeVehicle)}</span>
             </div>
             <ul className="space-y-1 text-xs leading-5 text-[#ececee]/90">
               {urgentReminders.map((item, i) => (

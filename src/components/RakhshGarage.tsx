@@ -31,7 +31,7 @@ function sanitizeText(value: string | undefined, maxLength: number): string {
 export function saveOwnerProfileLocal(profile: RakhshOwnerProfile): RakhshOwnerProfile {
   const cleaned: RakhshOwnerProfile = {
     id: sanitizeText(profile.id, 120) || `user-${crypto.randomUUID().slice(0, 8)}`,
-    full_name: sanitizeText(profile.full_name, 100) || 'کاربر رخش‌یار',
+    full_name: sanitizeText(profile.full_name, 100) || 'کاربر رخش‌نیک',
     phone_number: sanitizeText(profile.phone_number, 20),
     email: sanitizeText(profile.email, 255) || undefined,
     has_vehicle: profile.has_vehicle,
