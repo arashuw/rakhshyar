@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Environment, ContactShadows } from '@react-three/drei';
 import { Play, Pause, RotateCcw } from 'lucide-react';
@@ -6,25 +6,94 @@ import { useSimulationStore, type GearId, type LessonId } from '../../store/useS
 import { ENGINE_LIST, IRANIAN_ENGINES } from '../../data/engines/iranianEngines';
 import { formatAngle, formatPercent, toPersianDigits } from '../../utils/persianFormat';
 import { FourStrokeEngineScene } from '../../scenes/engine/FourStrokeEngineScene';
-import { InlineFourEngineScene } from '../../scenes/engine/InlineFourEngineScene';
-import { TurbochargerScene } from '../../scenes/engine/TurbochargerScene';
-import { TimingVvtScene } from '../../scenes/engine/TimingVvtScene';
-import { ClutchScene } from '../../scenes/drivetrain/ClutchScene';
-import { ManualGearboxScene } from '../../scenes/drivetrain/ManualGearboxScene';
-import { AutomaticGearboxScene } from '../../scenes/drivetrain/AutomaticGearboxScene';
-import { CvtGearboxScene } from '../../scenes/drivetrain/CvtGearboxScene';
-import { DifferentialScene } from '../../scenes/drivetrain/DifferentialScene';
-import { MacPhersonScene } from '../../scenes/chassis/MacPhersonScene';
-import { DiscBrakeAbsScene } from '../../scenes/chassis/DiscBrakeAbsScene';
-import { SteeringSystemScene } from '../../scenes/chassis/SteeringSystemScene';
-import { BrakeBoosterHandbrakeScene } from '../../scenes/chassis/BrakeBoosterHandbrakeScene';
-import { EspStabilityScene } from '../../scenes/chassis/EspStabilityScene';
-import { ChargingEcuScene } from '../../scenes/electrical/ChargingEcuScene';
-import { EcuSensorsScene } from '../../scenes/electrical/EcuSensorsScene';
-import { CoolingSystemScene } from '../../scenes/electrical/CoolingSystemScene';
-import { FuelSystemScene } from '../../scenes/electrical/FuelSystemScene';
 import { ViewportControls } from './ViewportControls';
 import { ErrorBoundary } from '../common/ErrorBoundary';
+
+const InlineFourEngineScene = lazy(() =>
+  import('../../scenes/engine/InlineFourEngineScene').then((m) => ({
+    default: m.InlineFourEngineScene,
+  }))
+);
+const TurbochargerScene = lazy(() =>
+  import('../../scenes/engine/TurbochargerScene').then((m) => ({
+    default: m.TurbochargerScene,
+  }))
+);
+const TimingVvtScene = lazy(() =>
+  import('../../scenes/engine/TimingVvtScene').then((m) => ({
+    default: m.TimingVvtScene,
+  }))
+);
+const ClutchScene = lazy(() =>
+  import('../../scenes/drivetrain/ClutchScene').then((m) => ({
+    default: m.ClutchScene,
+  }))
+);
+const ManualGearboxScene = lazy(() =>
+  import('../../scenes/drivetrain/ManualGearboxScene').then((m) => ({
+    default: m.ManualGearboxScene,
+  }))
+);
+const AutomaticGearboxScene = lazy(() =>
+  import('../../scenes/drivetrain/AutomaticGearboxScene').then((m) => ({
+    default: m.AutomaticGearboxScene,
+  }))
+);
+const CvtGearboxScene = lazy(() =>
+  import('../../scenes/drivetrain/CvtGearboxScene').then((m) => ({
+    default: m.CvtGearboxScene,
+  }))
+);
+const DifferentialScene = lazy(() =>
+  import('../../scenes/drivetrain/DifferentialScene').then((m) => ({
+    default: m.DifferentialScene,
+  }))
+);
+const MacPhersonScene = lazy(() =>
+  import('../../scenes/chassis/MacPhersonScene').then((m) => ({
+    default: m.MacPhersonScene,
+  }))
+);
+const DiscBrakeAbsScene = lazy(() =>
+  import('../../scenes/chassis/DiscBrakeAbsScene').then((m) => ({
+    default: m.DiscBrakeAbsScene,
+  }))
+);
+const SteeringSystemScene = lazy(() =>
+  import('../../scenes/chassis/SteeringSystemScene').then((m) => ({
+    default: m.SteeringSystemScene,
+  }))
+);
+const BrakeBoosterHandbrakeScene = lazy(() =>
+  import('../../scenes/chassis/BrakeBoosterHandbrakeScene').then((m) => ({
+    default: m.BrakeBoosterHandbrakeScene,
+  }))
+);
+const EspStabilityScene = lazy(() =>
+  import('../../scenes/chassis/EspStabilityScene').then((m) => ({
+    default: m.EspStabilityScene,
+  }))
+);
+const ChargingEcuScene = lazy(() =>
+  import('../../scenes/electrical/ChargingEcuScene').then((m) => ({
+    default: m.ChargingEcuScene,
+  }))
+);
+const EcuSensorsScene = lazy(() =>
+  import('../../scenes/electrical/EcuSensorsScene').then((m) => ({
+    default: m.EcuSensorsScene,
+  }))
+);
+const CoolingSystemScene = lazy(() =>
+  import('../../scenes/electrical/CoolingSystemScene').then((m) => ({
+    default: m.CoolingSystemScene,
+  }))
+);
+const FuelSystemScene = lazy(() =>
+  import('../../scenes/electrical/FuelSystemScene').then((m) => ({
+    default: m.FuelSystemScene,
+  }))
+);
 
 const CAMERA_POSITIONS: Record<LessonId, [number, number, number]> = {
   'four-stroke-cycle': [0, 0.25, 7.8],
@@ -601,11 +670,13 @@ export function SimulationViewport() {
             <directionalLight position={[5, 8, 6]} intensity={1.35} castShadow />
             <directionalLight position={[-5, 2, -4]} intensity={0.45} color="#cbd5e1" />
 
-            <ActiveScene
-              key={activeLessonId}
-              lessonId={activeLessonId}
-              onSceneReady={handleSceneReady}
-            />
+            <Suspense fallback={null}>
+              <ActiveScene
+                key={activeLessonId}
+                lessonId={activeLessonId}
+                onSceneReady={handleSceneReady}
+              />
+            </Suspense>
             <ContactShadows position={[0, -2.55, 0]} opacity={0.45} scale={10} blur={2.2} />
             <Environment files="/studio_small_03_1k.hdr" environmentIntensity={0.35} />
 
