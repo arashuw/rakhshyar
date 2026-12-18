@@ -20,7 +20,12 @@ import {
   useCompanionStore,
   type CompanionAuthUser,
 } from '../../store/useCompanionStore';
-import { pullStateFromBackend } from '../../lib/rakhshStorage';
+import {
+  clearAccessToken,
+  getAuthHeaders,
+  pullStateFromBackend,
+  setAccessToken,
+} from '../../lib/rakhshStorage';
 import { toPersianDigits } from '../../utils/persianFormat';
 
 declare global {
@@ -88,6 +93,31 @@ export function CompanionOnboarding() {
   const [otpInput, setOtpInput] = useState('');
   const [otpError, setOtpError] = useState('');
 
+  const [cooldownMap, setCooldownMap] = useState<Record<string, number>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const otpSendingRef = useRef(false);
+
+  const cleanedPhone = normalizeDigits(phoneInput);
+  const cooldownRemaining = Math.max(
+    0,
+    Math.ceil(((cooldownMap[cleanedPhone] ?? 0) - nowMs) / 1000)
+  );
+  const hasActiveCooldown = Object.values(cooldownMap).some((ts) => ts > nowMs);
+
+  const setPhoneCooldown = (phone: string, seconds: number) => {
+    const now = Date.now();
+    setNowMs(now);
+    setCooldownMap((prev) => ({ ...prev, [phone]: now + seconds * 1000 }));
+  };
+
+  useEffect(() => {
+    if (!hasActiveCooldown) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveCooldown]);
+
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [ageInput, setAgeInput] = useState('');
@@ -120,10 +150,12 @@ export function CompanionOnboarding() {
       });
       const data = await res.json().catch(() => null);
 
-      if (!res.ok || !data?.user?.id) {
+      if (!res.ok || !data?.user?.id || !data?.access_token) {
         setPhoneError(data?.detail || 'ورود با حساب گوگل ناموفق بود.');
         return;
       }
+
+      setAccessToken(String(data.access_token));
 
       const googleUserId: string = data.user.id;
       const googleEmail: string | undefined = data.user.email || undefined;
@@ -251,15 +283,26 @@ export function CompanionOnboarding() {
 
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (otpSendingRef.current) return;
+
     const cleaned = normalizeDigits(phoneInput);
     if (!/^09\d{9}$/.test(cleaned)) {
       setPhoneError('شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.');
       return;
     }
 
+    const remainingMs = (cooldownMap[cleaned] ?? 0) - Date.now();
+    if (remainingMs > 0) {
+      setPhoneError(
+        `لطفاً ${toPersianDigits(String(Math.ceil(remainingMs / 1000)))} ثانیه دیگر دوباره تلاش کنید.`
+      );
+      return;
+    }
+
     setPhoneError('');
     setOtpInput('');
     setOtpError('');
+    otpSendingRef.current = true;
     setIsSendingOtp(true);
 
     try {
@@ -270,13 +313,21 @@ export function CompanionOnboarding() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
+        if (res.status === 429) {
+          setPhoneCooldown(cleaned, 60);
+        } else if (res.status >= 500) {
+          setPhoneCooldown(cleaned, 5);
+        }
         setPhoneError(data?.detail || 'ارسال کد تایید با خطا مواجه شد.');
         return;
       }
+      setPhoneCooldown(cleaned, 60);
       setStep('otp');
     } catch {
+      setPhoneCooldown(cleaned, 5);
       setPhoneError('ارتباط با سرور برقرار نشد. وضعیت بک‌اند را بررسی کنید.');
     } finally {
+      otpSendingRef.current = false;
       setIsSendingOtp(false);
     }
   };
@@ -300,10 +351,12 @@ export function CompanionOnboarding() {
         body: JSON.stringify({ phone_number: cleanPhone, code: cleanedOtp }),
       });
       const verifyData = await verifyRes.json().catch(() => null);
-      if (!verifyRes.ok || !verifyData?.verified) {
+      if (!verifyRes.ok || !verifyData?.verified || !verifyData?.access_token) {
         setOtpError(verifyData?.detail || 'کد تایید معتبر نیست.');
         return;
       }
+
+      setAccessToken(String(verifyData.access_token));
 
       const baseUser: CompanionAuthUser = {
         method: 'phone',
@@ -351,6 +404,7 @@ export function CompanionOnboarding() {
   };
 
   const handleGuestContinue = () => {
+    clearAccessToken();
     setPendingUser({
       method: 'guest',
       identifier: 'local-guest',
@@ -394,15 +448,20 @@ export function CompanionOnboarding() {
         : nextUser.email || null;
 
       try {
-        await fetch(`${API_BASE_URL}/users/profile`, {
+        const profileRes = await fetch(`${API_BASE_URL}/users/profile`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             id: nextUser.identifier,
             full_name: fullName,
             email: derivedEmail,
           }),
         });
+        if (profileRes.status === 401) {
+          clearAccessToken();
+          setProfileError('نشست کاربری منقضی شده است. لطفاً دوباره وارد شوید.');
+          return;
+        }
       } catch {
         // در صورت خطای شبکه، اطلاعات محلی حفظ می‌شود
       }
@@ -554,10 +613,16 @@ export function CompanionOnboarding() {
 
             <button
               type="submit"
-              disabled={isSendingOtp}
+              disabled={isSendingOtp || cooldownRemaining > 0}
               className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#d97724] py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#c2661c] disabled:opacity-60"
             >
-              <span>{isSendingOtp ? 'در حال ارسال کد...' : 'دریافت کد تایید'}</span>
+              <span>
+                {isSendingOtp
+                  ? 'در حال ارسال کد...'
+                  : cooldownRemaining > 0
+                    ? `ارسال مجدد تا ${toPersianDigits(String(cooldownRemaining))} ثانیه دیگر`
+                    : 'دریافت کد تایید'}
+              </span>
               <ArrowLeft size={14} />
             </button>
           </form>
@@ -643,7 +708,7 @@ export function CompanionOnboarding() {
                 <label className="text-[11px] text-[#9c9ea4]">نام</label>
                 <input
                   type="text"
-                  placeholder="مثلاً آرش"
+                  placeholder="مثلاً رضا"
                   value={firstName}
                   onChange={(e) => {
                     setFirstName(e.target.value);
@@ -657,7 +722,7 @@ export function CompanionOnboarding() {
                 <label className="text-[11px] text-[#9c9ea4]">نام خانوادگی</label>
                 <input
                   type="text"
-                  placeholder="مثلاً افشار"
+                  placeholder="مثلا رحمانی"
                   value={lastName}
                   onChange={(e) => {
                     setLastName(e.target.value);

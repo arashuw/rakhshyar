@@ -6,6 +6,9 @@ import {
   VEHICLE_PRESETS,
 } from '../data/companionMechanicData';
 import {
+  clearAccessToken,
+  getAccessToken,
+  getAuthHeaders,
   initAutoRakhshSync,
   pullStateFromBackend,
   saveOwnerProfileLocal,
@@ -21,6 +24,8 @@ const API_BASE_URL =
   'http://127.0.0.1:8000';
 
 const LOCAL_VEHICLES_STORAGE_KEY = 'rakhshyar_vehicles_v1';
+
+export type ThemeMode = 'dark' | 'light';
 
 export interface ServiceRecord {
   id: string;
@@ -89,6 +94,7 @@ export interface CompanionAuthUser {
 export interface CompanionState {
   hasCompletedOnboarding: boolean;
   authUser: CompanionAuthUser | null;
+  themeMode: ThemeMode;
   vehicles: UserVehicle[];
   activeVehicleId: string;
   serviceRecords: ServiceRecord[];
@@ -109,6 +115,13 @@ export interface CompanionState {
       monthlyKmEstimate?: number;
     };
   }) => void;
+  updateUserProfile: (input: {
+    firstName: string;
+    lastName: string;
+    age?: number;
+  }) => { ok: boolean; error?: string };
+  setThemeMode: (mode: ThemeMode) => void;
+  toggleThemeMode: () => void;
   logoutCompanion: () => void;
   pullFromBackend: (userId?: string) => Promise<boolean>;
 
@@ -158,6 +171,11 @@ export interface CompanionState {
   resetChecklist: () => void;
 }
 
+function applyThemeToDocument(mode: ThemeMode): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.setAttribute('data-theme', mode);
+}
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -187,6 +205,18 @@ function removeVehicleFromLocalCache(vehicleId: string): void {
     const parsed = JSON.parse(raw) as Array<{ client_id?: string }>;
     const filtered = parsed.filter((item) => item.client_id !== vehicleId);
     localStorage.setItem(LOCAL_VEHICLES_STORAGE_KEY, JSON.stringify(filtered));
+  } catch {
+    // نادیده گرفتن خطای حافظه
+  }
+}
+
+function clearLocalAuthCaches(): void {
+  clearAccessToken();
+  try {
+    localStorage.removeItem(LOCAL_VEHICLES_STORAGE_KEY);
+    localStorage.removeItem('rakhshyar_owner_profile_v1');
+    localStorage.removeItem('rakhshyar_pending_companion_v1');
+    localStorage.removeItem('rakhshyar_last_synced_at_v1');
   } catch {
     // نادیده گرفتن خطای حافظه
   }
@@ -222,13 +252,16 @@ function syncVehicleRecord(
     technical_notes: technicalNotes,
   });
 
-  void syncAllToBackend(API_BASE_URL);
+  if (authUser && authUser.method !== 'guest' && getAccessToken()) {
+    void syncAllToBackend(API_BASE_URL);
+  }
 }
 
 function syncAllCompanionCollections(
   authUser: CompanionAuthUser | null | undefined,
   state: Pick<CompanionState, 'serviceRecords' | 'symptomLogs' | 'vehicleDocuments'>
 ) {
+  if (!authUser || authUser.method === 'guest') return;
   const userId = resolveUserId(authUser);
   void syncCompanionRecordsToBackend(
     {
@@ -328,6 +361,7 @@ export const useCompanionStore = create<CompanionState>()(
     (set, get) => ({
       hasCompletedOnboarding: false,
       authUser: null,
+      themeMode: 'dark',
       vehicles: [],
       activeVehicleId: '',
       serviceRecords: [],
@@ -434,8 +468,10 @@ export const useCompanionStore = create<CompanionState>()(
             email: deriveCleanEmail(updatedUser),
             has_vehicle: false,
           });
-          void syncAllToBackend(API_BASE_URL);
-          void get().pullFromBackend(resolveUserId(updatedUser));
+          if (updatedUser.method !== 'guest' && getAccessToken()) {
+            void syncAllToBackend(API_BASE_URL);
+            void get().pullFromBackend(resolveUserId(updatedUser));
+          }
           return;
         }
 
@@ -468,14 +504,83 @@ export const useCompanionStore = create<CompanionState>()(
         syncVehicleRecord(updatedUser, newVehicle);
       },
 
-      logoutCompanion: () => {
-        try {
-          localStorage.removeItem(LOCAL_VEHICLES_STORAGE_KEY);
-          localStorage.removeItem('rakhshyar_owner_profile_v1');
-          localStorage.removeItem('rakhshyar_pending_companion_v1');
-        } catch {
-          // نادیده گرفتن خطای حافظه
+      updateUserProfile: ({ firstName, lastName, age }) => {
+        const state = get();
+        if (!state.authUser) {
+          return { ok: false, error: 'حساب کاربری فعالی یافت نشد.' };
         }
+
+        const cleanFirst = firstName.trim();
+        const cleanLast = lastName.trim();
+        if (!cleanFirst) {
+          return { ok: false, error: 'لطفاً نام خود را وارد کنید.' };
+        }
+
+        let cleanAge: number | undefined;
+        if (age !== undefined && age !== null && !Number.isNaN(age)) {
+          const rounded = Math.round(age);
+          if (rounded < 10 || rounded > 120) {
+            return { ok: false, error: 'لطفاً سن معتبر (بین ۱۰ تا ۱۲۰) وارد کنید.' };
+          }
+          cleanAge = rounded;
+        }
+
+        const fullName = [cleanFirst, cleanLast].filter(Boolean).join(' ').trim();
+        const updatedUser: CompanionAuthUser = {
+          ...state.authUser,
+          firstName: cleanFirst,
+          lastName: cleanLast || undefined,
+          displayName: fullName,
+          age: cleanAge,
+        };
+
+        set({ authUser: updatedUser });
+
+        const userId = resolveUserId(updatedUser);
+        saveOwnerProfileLocal({
+          id: userId,
+          full_name: fullName,
+          phone_number: updatedUser.method === 'phone' ? userId : '',
+          email: deriveCleanEmail(updatedUser),
+          has_vehicle: state.vehicles.length > 0 || Boolean(updatedUser.hasCar),
+        });
+
+        if (updatedUser.method !== 'guest' && getAccessToken()) {
+          void syncAllToBackend(API_BASE_URL);
+        }
+
+        return { ok: true };
+      },
+
+      setThemeMode: (mode) => {
+        applyThemeToDocument(mode);
+        set({ themeMode: mode });
+      },
+
+      toggleThemeMode: () => {
+        const nextMode: ThemeMode = get().themeMode === 'dark' ? 'light' : 'dark';
+        applyThemeToDocument(nextMode);
+        set({ themeMode: nextMode });
+      },
+
+      logoutCompanion: () => {
+        const token = getAccessToken();
+        const authUser = get().authUser;
+
+        if (
+          token &&
+          authUser &&
+          authUser.method !== 'guest' &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          void fetch(`${API_BASE_URL}/auth/logout`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            keepalive: true,
+          }).catch(() => {});
+        }
+
+        clearLocalAuthCaches();
         set({
           hasCompletedOnboarding: false,
           authUser: null,
@@ -483,13 +588,13 @@ export const useCompanionStore = create<CompanionState>()(
           activeVehicleId: '',
           serviceRecords: [],
           vehicleDocuments: [],
-          // checkedChecklistIds و symptomLogs در حافظه محلی حفظ می‌شوند
+          // checkedChecklistIds، symptomLogs و themeMode در حافظه محلی حفظ می‌شوند
         });
       },
 
       pullFromBackend: async (userId?: string) => {
         const targetId = (userId || resolveUserId(get().authUser)).trim();
-        if (!targetId) return false;
+        if (!targetId || !getAccessToken()) return false;
 
         const remote = (await pullStateFromBackend(targetId, API_BASE_URL)) as
           | (BackendUserState & {
@@ -631,11 +736,28 @@ export const useCompanionStore = create<CompanionState>()(
       },
 
       deleteVehicle: (vehicleId) => {
+        const currentState = get();
+        if (currentState.vehicles.length <= 1) return;
+
         removeVehicleFromLocalCache(vehicleId);
-        if (navigator.onLine) {
+        if (
+          navigator.onLine &&
+          currentState.authUser?.method !== 'guest' &&
+          getAccessToken()
+        ) {
           void fetch(`${API_BASE_URL}/vehicles/${encodeURIComponent(vehicleId)}`, {
             method: 'DELETE',
-          }).catch(() => {});
+            headers: getAuthHeaders(),
+          })
+            .then((res) => {
+              if (res.status === 401) {
+                clearAccessToken();
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('rakhshyar:auth-expired'));
+                }
+              }
+            })
+            .catch(() => {});
         }
 
         set((state) => {
@@ -903,9 +1025,12 @@ export const useCompanionStore = create<CompanionState>()(
           ...r,
           recordedAt: r.recordedAt ?? r.doneAtDate,
         }));
+        const nextTheme: ThemeMode = persisted.themeMode === 'light' ? 'light' : 'dark';
+        applyThemeToDocument(nextTheme);
         return {
           ...currentState,
           ...persisted,
+          themeMode: nextTheme,
           vehicles: mergedVehicles,
           serviceRecords: mergedRecords,
           hasCompletedOnboarding: persisted.hasCompletedOnboarding ?? false,
@@ -918,15 +1043,36 @@ export const useCompanionStore = create<CompanionState>()(
 );
 
 if (typeof window !== 'undefined') {
-  void syncAllToBackend(API_BASE_URL).then(() => {
-    const authUser = useCompanionStore.getState().authUser;
-    if (authUser && authUser.method !== 'guest') {
-      void useCompanionStore.getState().pullFromBackend(resolveUserId(authUser));
-    }
-  });
+  applyThemeToDocument(useCompanionStore.getState().themeMode);
+
+  const handleAuthExpired = () => {
+    const currentAuth = useCompanionStore.getState().authUser;
+    if (!currentAuth || currentAuth.method === 'guest') return;
+    clearLocalAuthCaches();
+    useCompanionStore.setState({
+      hasCompletedOnboarding: false,
+      authUser: null,
+      vehicles: [],
+      activeVehicleId: '',
+      serviceRecords: [],
+      vehicleDocuments: [],
+      // checkedChecklistIds، symptomLogs و themeMode در حافظه محلی حفظ می‌شوند
+    });
+  };
+
+  window.addEventListener('rakhshyar:auth-expired', handleAuthExpired);
+
+  if (getAccessToken()) {
+    void syncAllToBackend(API_BASE_URL).then(() => {
+      const authUser = useCompanionStore.getState().authUser;
+      if (authUser && authUser.method !== 'guest' && getAccessToken()) {
+        void useCompanionStore.getState().pullFromBackend(resolveUserId(authUser));
+      }
+    });
+  }
   initAutoRakhshSync(API_BASE_URL, () => {
     const authUser = useCompanionStore.getState().authUser;
-    if (authUser && authUser.method !== 'guest') {
+    if (authUser && authUser.method !== 'guest' && getAccessToken()) {
       void useCompanionStore.getState().pullFromBackend(resolveUserId(authUser));
     }
   });
