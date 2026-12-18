@@ -91,7 +91,57 @@ const VEHICLES_KEY = 'rakhshyar_vehicles_v1';
 const PROFILE_KEY = 'rakhshyar_owner_profile_v1';
 const PENDING_COMPANION_KEY = 'rakhshyar_pending_companion_v1';
 const LAST_SYNC_KEY = 'rakhshyar_last_synced_at_v1';
+const ACCESS_TOKEN_KEY = 'rakhshyar_access_token_v1';
 const DEFAULT_API_URL = 'http://127.0.0.1:8000';
+
+export function getAccessToken(): string | null {
+  try {
+    const token = localStorage.getItem(ACCESS_TOKEN_KEY)?.trim();
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAccessToken(token: string): void {
+  try {
+    const cleaned = token.trim();
+    if (cleaned) {
+      localStorage.setItem(ACCESS_TOKEN_KEY, cleaned);
+    }
+  } catch {
+    // نادیده گرفتن خطای احتمالی دسترسی به localStorage
+  }
+}
+
+export function clearAccessToken(): void {
+  try {
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+  } catch {
+    // نادیده گرفتن خطای احتمالی دسترسی به localStorage
+  }
+}
+
+export function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const token = getAccessToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+function handleUnauthorizedResponse(): void {
+  clearAccessToken();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('rakhshyar:auth-expired'));
+  }
+}
+
+function isGuestUserId(userId: string | undefined | null): boolean {
+  const cleaned = (userId ?? '').trim();
+  return !cleaned || cleaned === 'local-guest' || cleaned === 'guest-user';
+}
 
 function sanitizeText(value: string | undefined, maxLength: number): string {
   if (!value) return '';
@@ -238,7 +288,7 @@ export function saveVehicleOfflineFirst(
 export function queueCompanionSyncPayload(payload: CompanionSyncPayload): void {
   try {
     const cleanUserId = sanitizeText(payload.user_id, 120);
-    if (!cleanUserId) return;
+    if (!cleanUserId || isGuestUserId(cleanUserId)) return;
     localStorage.setItem(
       PENDING_COMPANION_KEY,
       JSON.stringify({
@@ -257,15 +307,21 @@ export async function syncCompanionRecordsToBackend(
   payload: CompanionSyncPayload,
   apiEndpoint: string = DEFAULT_API_URL
 ): Promise<boolean> {
+  if (isGuestUserId(payload.user_id)) return false;
+
   queueCompanionSyncPayload(payload);
-  if (!navigator.onLine) return false;
+  if (!navigator.onLine || !getAccessToken()) return false;
 
   try {
     const res = await fetch(`${apiEndpoint}/companion/sync`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(mapPayloadForBackend(payload)),
     });
+    if (res.status === 401) {
+      handleUnauthorizedResponse();
+      return false;
+    }
     if (!res.ok) return false;
     localStorage.removeItem(PENDING_COMPANION_KEY);
     markSyncedNow();
@@ -280,10 +336,17 @@ export async function pullStateFromBackend(
   apiEndpoint: string = DEFAULT_API_URL
 ): Promise<BackendUserState | null> {
   const cleanUserId = sanitizeText(userId, 120);
-  if (!cleanUserId || !navigator.onLine) return null;
+  if (!cleanUserId || isGuestUserId(cleanUserId) || !navigator.onLine) return null;
+  if (!getAccessToken()) return null;
 
   try {
-    const res = await fetch(`${apiEndpoint}/users/${encodeURIComponent(cleanUserId)}/state`);
+    const res = await fetch(`${apiEndpoint}/users/${encodeURIComponent(cleanUserId)}/state`, {
+      headers: getAuthHeaders(),
+    });
+    if (res.status === 401) {
+      handleUnauthorizedResponse();
+      return null;
+    }
     if (!res.ok) return null;
     markSyncedNow();
     return (await res.json()) as BackendUserState;
@@ -299,14 +362,22 @@ export async function syncAllToBackend(
     return { syncedCount: 0, online: false };
   }
 
+  if (!getAccessToken()) {
+    return { syncedCount: 0, online: true };
+  }
+
   const profile = getOwnerProfileLocal();
-  if (profile) {
+  if (profile && !isGuestUserId(profile.id)) {
     try {
       const profileRes = await fetch(`${apiEndpoint}/users/profile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(profile),
       });
+      if (profileRes.status === 401) {
+        handleUnauthorizedResponse();
+        return { syncedCount: 0, online: true };
+      }
       if (!profileRes.ok) {
         return { syncedCount: 0, online: false };
       }
@@ -321,16 +392,28 @@ export async function syncAllToBackend(
     const raw = localStorage.getItem(VEHICLES_KEY);
     if (raw) {
       const all: RakhshVehicle[] = JSON.parse(raw);
-      const pending = all.filter((v) => v.sync_status === 'pending');
+      const pending = all.filter(
+        (v) =>
+          v.sync_status === 'pending' &&
+          !isGuestUserId(v.user_id) &&
+          (!profile || isGuestUserId(profile.id) || v.user_id === profile.id)
+      );
       if (pending.length > 0) {
         const response = await fetch(`${apiEndpoint}/vehicles/sync`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ vehicles: pending }),
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            user_id: profile && !isGuestUserId(profile.id) ? profile.id : undefined,
+            vehicles: pending,
+          }),
         });
 
+        if (response.status === 401) {
+          handleUnauthorizedResponse();
+          return { syncedCount: totalSynced, online: true };
+        }
         if (!response.ok) {
-          return { syncedCount: 0, online: false };
+          return { syncedCount: totalSynced, online: false };
         }
 
         const syncedIds = new Set(pending.map((p) => p.client_id));
@@ -342,21 +425,30 @@ export async function syncAllToBackend(
       }
     }
   } catch {
-    return { syncedCount: 0, online: false };
+    return { syncedCount: totalSynced, online: false };
   }
 
   try {
     const pendingCompRaw = localStorage.getItem(PENDING_COMPANION_KEY);
     if (pendingCompRaw) {
       const pendingComp = JSON.parse(pendingCompRaw) as CompanionSyncPayload;
-      const compRes = await fetch(`${apiEndpoint}/companion/sync`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(mapPayloadForBackend(pendingComp)),
-      });
-      if (compRes.ok) {
-        localStorage.removeItem(PENDING_COMPANION_KEY);
-        totalSynced += 1;
+      const sameOwner =
+        !isGuestUserId(pendingComp.user_id) &&
+        (!profile || isGuestUserId(profile.id) || pendingComp.user_id === profile.id);
+      if (sameOwner) {
+        const compRes = await fetch(`${apiEndpoint}/companion/sync`, {
+          method: 'POST',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(mapPayloadForBackend(pendingComp)),
+        });
+        if (compRes.status === 401) {
+          handleUnauthorizedResponse();
+          return { syncedCount: totalSynced, online: true };
+        }
+        if (compRes.ok) {
+          localStorage.removeItem(PENDING_COMPANION_KEY);
+          totalSynced += 1;
+        }
       }
     }
   } catch {
@@ -372,7 +464,7 @@ export function initAutoRakhshSync(
   onSynced?: () => void
 ) {
   const triggerSync = () => {
-    if (navigator.onLine) {
+    if (navigator.onLine && getAccessToken()) {
       syncAllToBackend(apiEndpoint)
         .then((res) => {
           if (res.syncedCount > 0 && onSynced) {

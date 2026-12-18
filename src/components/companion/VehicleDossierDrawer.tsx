@@ -16,6 +16,13 @@ import {
   Share2,
   FileDown,
   Check,
+  Pencil,
+  Sun,
+  Moon,
+  Info,
+  Mail,
+  Copy,
+  ExternalLink,
 } from 'lucide-react';
 import {
   useCompanionStore,
@@ -29,6 +36,10 @@ interface VehicleDossierDrawerProps {
 }
 
 type DrawerTab = 'history' | 'documents' | 'health';
+
+const SUPPORT_EMAIL = 'rakhshnic@gmail.com';
+const SUPPORT_WEBSITE = 'https://rakhshyar.ir';
+const APP_VERSION = '۱.۰.۰';
 
 function stripEngineCode(name: string): string {
   return name.replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim();
@@ -264,6 +275,9 @@ function buildPdfBlobFromCanvas(canvas: HTMLCanvasElement): Blob {
 export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
   const {
     authUser,
+    themeMode,
+    toggleThemeMode,
+    updateUserProfile,
     vehicles,
     activeVehicleId,
     serviceRecords,
@@ -280,6 +294,16 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [isSharingReport, setIsSharingReport] = useState(false);
   const [actionFeedback, setActionFeedback] = useState('');
+
+  const [showEditProfile, setShowEditProfile] = useState(false);
+  const [editFirstName, setEditFirstName] = useState('');
+  const [editLastName, setEditLastName] = useState('');
+  const [editAge, setEditAge] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [profileSuccess, setProfileSuccess] = useState('');
+
+  const [showAbout, setShowAbout] = useState(false);
+  const [copiedEmail, setCopiedEmail] = useState(false);
 
   const todayJalali = useMemo(() => getTodayJalaliParts(), []);
   const [showAddDoc, setShowAddDoc] = useState(false);
@@ -411,11 +435,71 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
   );
 
   const ownerDisplayName = useMemo(() => {
-    if (authUser?.firstName && authUser?.lastName) {
-      return `${authUser.firstName} ${authUser.lastName}`;
-    }
-    return authUser?.displayName ?? 'کاربر همراه ماشین';
+    const joined = [authUser?.firstName, authUser?.lastName]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    return joined || authUser?.displayName?.trim() || 'کاربر همراه ماشین';
   }, [authUser]);
+
+  const handleToggleEditProfile = () => {
+    if (!showEditProfile) {
+      const trimmedDisplay = (authUser?.displayName ?? '').trim();
+      const isPlaceholder =
+        trimmedDisplay === 'کاربر رخش‌نیک' || trimmedDisplay === 'کاربر همراه ماشین';
+      const parts = !isPlaceholder && trimmedDisplay ? trimmedDisplay.split(/\s+/) : [];
+      setEditFirstName(authUser?.firstName ?? parts[0] ?? '');
+      setEditLastName(authUser?.lastName ?? parts.slice(1).join(' '));
+      setEditAge(authUser?.age ? String(authUser.age) : '');
+      setProfileError('');
+      setProfileSuccess('');
+      setShowAbout(false);
+    }
+    setShowEditProfile((v) => !v);
+  };
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileError('');
+    setProfileSuccess('');
+
+    const ageDigits = parseNumericDigits(editAge);
+    const parsedAge = ageDigits ? Number(ageDigits) : undefined;
+
+    const result = updateUserProfile({
+      firstName: editFirstName,
+      lastName: editLastName,
+      age: parsedAge,
+    });
+
+    if (!result.ok) {
+      setProfileError(result.error ?? 'خطا در ذخیره اطلاعات حساب.');
+      return;
+    }
+
+    setProfileSuccess('مشخصات حساب ذخیره شد');
+    setTimeout(() => {
+      setShowEditProfile(false);
+      setProfileSuccess('');
+    }, 900);
+  };
+
+  const handleToggleAbout = () => {
+    if (!showAbout) {
+      setShowEditProfile(false);
+    }
+    setShowAbout((v) => !v);
+  };
+
+  const handleCopyEmail = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPPORT_EMAIL);
+      setCopiedEmail(true);
+      setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      // نادیده گرفتن خطای دسترسی به کلیپ‌بورد
+    }
+  };
 
   const handleSelectDocType = (type: VehicleDocumentType) => {
     setDocType(type);
@@ -934,7 +1018,7 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
 
     return (
       <div className="overflow-hidden rounded-2xl border border-[#d97724]/40 bg-[#f8f7f4] text-[#111827] shadow-xl">
-        <div className="border-t-4 border-[#d97724] bg-gradient-to-l from-[#141518] to-[#21242a] p-4 text-white">
+        <div className="keep-dark-card border-t-4 border-[#d97724] bg-gradient-to-l from-[#141518] to-[#21242a] p-4 text-white">
           <div className="flex items-start justify-between gap-2">
             <div className="space-y-1">
               <div className="inline-flex items-center gap-1 text-[10px] font-medium text-[#f59e0b]">
@@ -1535,33 +1619,216 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
           )}
         </div>
 
-        {/* فوتر وضعیت حساب کاربری و خروج */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.08] bg-[#121314] px-4 py-2.5 text-[11px]">
-          <div className="min-w-0">
-            <div className="truncate text-[#9c9ea4]">
-              حساب:{' '}
-              <strong className="font-medium text-[#ececee]">{ownerDisplayName}</strong>
+        {/* فوتر تنظیمات، ویرایش پروفایل، درباره ما و خروج */}
+        <div className="shrink-0 border-t border-white/[0.08] bg-[#121314]">
+          {/* پنل بازشونده ویرایش مشخصات حساب */}
+          <SmoothCollapse isOpen={showEditProfile}>
+            <div className="max-h-[45vh] overflow-y-auto border-b border-white/[0.08] p-3">
+              <form onSubmit={handleSaveProfile} className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[#ececee]">
+                    ویرایش مشخصات حساب
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowEditProfile(false)}
+                    className="rounded p-0.5 text-[#9c9ea4] hover:text-[#ececee]"
+                    aria-label="بستن فرم ویرایش"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    placeholder="نام"
+                    value={editFirstName}
+                    onChange={(e) => setEditFirstName(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#18191b] px-2.5 py-1.5 text-xs text-[#ececee] outline-none focus:border-[#d97724]"
+                  />
+                  <input
+                    type="text"
+                    placeholder="نام خانوادگی"
+                    value={editLastName}
+                    onChange={(e) => setEditLastName(e.target.value)}
+                    className="w-full rounded-lg border border-white/10 bg-[#18191b] px-2.5 py-1.5 text-xs text-[#ececee] outline-none focus:border-[#d97724]"
+                  />
+                </div>
+
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  placeholder="سن (اختیاری)"
+                  value={editAge ? toPersianDigits(editAge) : ''}
+                  onChange={(e) => setEditAge(parseNumericDigits(e.target.value).slice(0, 3))}
+                  className="w-full rounded-lg border border-white/10 bg-[#18191b] px-2.5 py-1.5 text-right text-xs text-[#ececee] tabular-nums outline-none focus:border-[#d97724]"
+                />
+
+                {profileError && (
+                  <p className="text-[11px] text-red-400">{profileError}</p>
+                )}
+                {profileSuccess && (
+                  <p className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
+                    <Check size={12} />
+                    <span>{profileSuccess}</span>
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full rounded-lg bg-[#d97724] py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#c2661c]"
+                >
+                  ذخیره تغییرات
+                </button>
+              </form>
             </div>
-            {authUser?.method === 'phone' && authUser.identifier && (
-              <div
-                dir="ltr"
-                className="mt-0.5 truncate text-right text-[10px] text-[#686a70] tabular-nums"
-              >
-                {toPersianDigits(authUser.identifier)}
+          </SmoothCollapse>
+
+          {/* پنل بازشونده درباره ما */}
+          <SmoothCollapse isOpen={showAbout}>
+            <div className="max-h-[45vh] space-y-2.5 overflow-y-auto border-b border-white/[0.08] p-3 text-[11px]">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-medium text-[#ececee]">درباره رخش‌نیک</span>
+                  <span className="rounded bg-[#202225] px-1.5 py-0.5 text-[10px] text-[#9c9ea4] tabular-nums">
+                    نسخه {APP_VERSION}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAbout(false)}
+                  className="rounded p-0.5 text-[#9c9ea4] hover:text-[#ececee]"
+                  aria-label="بستن درباره ما"
+                >
+                  <X size={13} />
+                </button>
               </div>
-            )}
+
+              <p className="leading-5 text-[#9c9ea4]">
+                هدف ما از ساخت رخش‌نیک این است که نگهداری و شناخت خودرو برای شما ساده و بی‌دردسر
+                باشد؛ از ثبت سرویس‌ها و یادآوری بیمه تا دیدن سه‌بعدی اجزای ماشین. اگر پیشنهاد،
+                انتقاد یا نظری دارید، خوشحال می‌شویم از طریق ایمیل زیر با ما در میان بگذارید.
+              </p>
+
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#18191b] px-2.5 py-1.5">
+                <a
+                  href={`mailto:${SUPPORT_EMAIL}`}
+                  className="inline-flex min-w-0 items-center gap-1.5 text-[#ececee] hover:text-[#d97724]"
+                >
+                  <Mail size={12} className="shrink-0 text-[#d97724]" />
+                  <span dir="ltr" className="truncate">
+                    {SUPPORT_EMAIL}
+                  </span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyEmail}
+                  className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[#9c9ea4] hover:bg-[#202225] hover:text-[#ececee]"
+                >
+                  {copiedEmail ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+                  <span>{copiedEmail ? 'کپی شد' : 'کپی'}</span>
+                </button>
+              </div>
+
+              <a
+                href={SUPPORT_WEBSITE}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[10px] text-[#38bdf8] hover:underline"
+              >
+                <ExternalLink size={11} />
+                <span dir="ltr">rakhshyar.ir</span>
+              </a>
+            </div>
+          </SmoothCollapse>
+
+          {/* نوار ابزار تم و درباره ما */}
+          <div className="grid grid-cols-2 gap-1.5 border-b border-white/[0.08] px-3 py-2">
+            <button
+              type="button"
+              onClick={toggleThemeMode}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#18191b] py-1.5 text-[11px] font-medium text-[#ececee] transition-colors hover:bg-[#202225]"
+            >
+              {themeMode === 'dark' ? (
+                <>
+                  <Sun size={12} className="text-[#f59e0b]" />
+                  <span>حالت روشن</span>
+                </>
+              ) : (
+                <>
+                  <Moon size={12} className="text-[#38bdf8]" />
+                  <span>حالت تاریک</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleAbout}
+              className={`flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-medium transition-colors ${
+                showAbout
+                  ? 'border-[#d97724]/50 bg-[#d97724]/15 text-[#ececee]'
+                  : 'border-white/[0.08] bg-[#18191b] text-[#ececee] hover:bg-[#202225]'
+              }`}
+            >
+              <Info size={12} className="text-[#d97724]" />
+              <span>درباره ما</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              logoutCompanion();
-              onClose();
-            }}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-[#18191b] px-2.5 py-1 text-[11px] text-red-400 transition-colors hover:border-red-500/40"
-          >
-            <LogOut size={12} />
-            <span>خروج از حساب</span>
-          </button>
+
+          {/* ردیف حساب کاربری، دکمه ویرایش و خروج */}
+          <div className="flex items-center justify-between gap-2 px-4 py-2.5 text-[11px]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[#9c9ea4]">
+                  حساب:{' '}
+                  <strong className="font-medium text-[#ececee]">{ownerDisplayName}</strong>
+                </span>
+                {authUser?.age && (
+                  <span className="shrink-0 text-[10px] text-[#686a70] tabular-nums">
+                    · {toPersianDigits(String(authUser.age))} سال
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleEditProfile}
+                  className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                    showEditProfile
+                      ? 'border-[#d97724]/60 bg-[#d97724]/15 text-[#f59e0b]'
+                      : 'border-white/10 bg-[#18191b] text-[#9c9ea4] hover:text-[#ececee]'
+                  }`}
+                  title="ویرایش نام و سن"
+                  aria-label="ویرایش نام و سن"
+                >
+                  <Pencil size={10} />
+                </button>
+              </div>
+              {(authUser?.method === 'phone' || authUser?.email) && (
+                <div
+                  dir="ltr"
+                  className="mt-0.5 truncate text-right text-[10px] text-[#686a70] tabular-nums"
+                >
+                  {authUser.method === 'phone'
+                    ? toPersianDigits(authUser.identifier)
+                    : authUser.email}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                logoutCompanion();
+                onClose();
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-[#18191b] px-2.5 py-1 text-[11px] text-red-400 transition-colors hover:border-red-500/40"
+            >
+              <LogOut size={12} />
+              <span>خروج از حساب</span>
+            </button>
+          </div>
         </div>
       </aside>
     </div>

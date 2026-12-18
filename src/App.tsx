@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Wrench, Menu, X, CheckCircle2, Lock, Car, Box } from 'lucide-react';
 import { CURRICULUM } from './data/curriculum';
 import { useSimulationStore, type LessonId } from './store/useSimulationStore';
+import { useCompanionStore } from './store/useCompanionStore';
 import { SimulationViewport } from './components/canvas/SimulationViewport';
 import { EngineLessonsContent } from './components/lessons/EngineLessonsContent';
 import { DrivetrainLessonsContent } from './components/lessons/DrivetrainLessonsContent';
@@ -47,11 +48,15 @@ export function App() {
 
   const activeLessonId = useSimulationStore((s) => s.activeLessonId);
   const setActiveLessonId = useSimulationStore((s) => s.setActiveLessonId);
+  const hasCompletedOnboarding = useCompanionStore((s) => s.hasCompletedOnboarding);
 
   const isFourStroke = activeLessonId === 'four-stroke-cycle';
   const isElectrical = ELECTRICAL_LESSONS.includes(activeLessonId);
   const isChassis = CHASSIS_LESSONS.includes(activeLessonId);
   const isDrivetrain = DRIVETRAIN_LESSONS.includes(activeLessonId);
+
+  const isCompanionVisible = SHOW_COMPANION_FEATURE && activeView === 'companion';
+  const showMenuButton = !isCompanionVisible || hasCompletedOnboarding;
 
   const currentChapterLabel = isElectrical
     ? 'فصل ۴ · برق، سنسورها و ECU'
@@ -68,6 +73,12 @@ export function App() {
   }, [activeLessonId, activeView]);
 
   useEffect(() => {
+    if (!showMenuButton && isDrawerOpen) {
+      setIsDrawerOpen(false);
+    }
+  }, [showMenuButton, isDrawerOpen]);
+
+  useEffect(() => {
     if (!SHOW_COMPANION_FEATURE) return;
     syncAllToBackend().catch(() => {});
     return initAutoRakhshSync();
@@ -79,25 +90,27 @@ export function App() {
     setIsDrawerOpen(false);
   };
 
-  const isCompanionVisible = SHOW_COMPANION_FEATURE && activeView === 'companion';
-
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#121314] text-[#ececee]">
       {/* هدر آرام و مهندسی */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.08] bg-[#18191b] px-2.5 sm:gap-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => setIsDrawerOpen(true)}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-[#202225] px-2 text-xs font-medium text-[#ececee] transition-colors hover:bg-[#2a2d31] sm:px-2.5"
-          >
-            <Menu size={15} strokeWidth={1.5} />
-            <span className="hidden sm:inline">
-              {isCompanionVisible ? 'پرونده و سوابق' : 'فهرست دروس'}
-            </span>
-          </button>
+          {showMenuButton && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsDrawerOpen(true)}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-[#202225] px-2 text-xs font-medium text-[#ececee] transition-colors hover:bg-[#2a2d31] sm:px-2.5"
+              >
+                <Menu size={15} strokeWidth={1.5} />
+                <span className="hidden sm:inline">
+                  {isCompanionVisible ? 'پرونده و سوابق' : 'فهرست دروس'}
+                </span>
+              </button>
 
-          <div className="hidden h-4 w-px bg-white/10 xs:block sm:block" />
+              <div className="hidden h-4 w-px bg-white/10 xs:block sm:block" />
+            </>
+          )}
 
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#202225] text-[#d97724]">
@@ -150,6 +163,7 @@ export function App() {
 
       {/* منوی کشویی هوشمند */}
       {isDrawerOpen &&
+        showMenuButton &&
         (isCompanionVisible ? (
           <VehicleDossierDrawer onClose={() => setIsDrawerOpen(false)} />
         ) : (
