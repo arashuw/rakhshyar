@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "ir.rakhshyar.app.twa",
+        "sha256_cert_fingerprints": ["C3:5C:7B:7C:FC:EA:FB:47:2A:F3:3E:18:46:47:FB:B3:3F:13:FB:3E:E8:BF:D8:D0:4B:6A:9F:C9:90:11:35:55"]
+      }
+    }]
