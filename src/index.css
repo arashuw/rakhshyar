@@ -33,6 +33,8 @@
     padding: 0;
     max-width: 100%;
     overflow-x: clip;
+    overscroll-behavior-y: none;
+    -webkit-tap-highlight-color: transparent;
     transition: background-color 0.2s ease, color 0.2s ease;
   }
 
@@ -306,6 +308,7 @@ html[data-theme="light"] .keep-dark-card .text-\[\#9ca3af\] {
 html[data-theme="light"] .keep-dark-card .text-\[\#b4b7bf\] {
   color: #b4b7bf !important;
 }
+
 /* ===== تکمیل کنتراست کارت راهنمای پشت آمپر در حالت روشن ===== */
 html[data-theme="light"] .bg-\[\#18191b\]\/95 {
   background-color: rgba(250, 248, 243, 0.96) !important;
