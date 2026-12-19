@@ -9,8 +9,9 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon-192.png', 'icon-512.png'],
+      includeAssets: ['android-chrome-192x192.png', 'android-chrome-512x512.png', 'apple-touch-icon.png'],
       manifest: {
+        id: '/',
         name: 'رخش‌نیک',
         short_name: 'رخش‌نیک',
         description: 'دستیار هوشمند نگهداری، سرویس و پرونده فنی خودرو',
@@ -22,18 +23,25 @@ export default defineConfig({
         lang: 'fa',
         start_url: '/',
         scope: '/',
+        categories: ['utilities', 'lifestyle'],
         icons: [
           {
-            src: '/icon-192.png',
+            src: '/android-chrome-192x192.png',
             sizes: '192x192',
             type: 'image/png',
-            purpose: 'any maskable',
+            purpose: 'any',
           },
           {
-            src: '/icon-512.png',
+            src: '/android-chrome-512x512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable',
+            purpose: 'any',
+          },
+          {
+            src: '/android-chrome-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
           },
         ],
       },
