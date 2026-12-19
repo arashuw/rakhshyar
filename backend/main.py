@@ -205,11 +205,15 @@ def get_current_user_id(
 
 
 def get_client_ip(request: Request) -> str:
-    if TRUST_PROXY_HEADERS:
+    peer_ip = request.client.host if request.client else "unknown"
+    if TRUST_PROXY_HEADERS and peer_ip in ("127.0.0.1", "::1"):
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        if real_ip:
+            return real_ip
         forwarded = (request.headers.get("x-forwarded-for") or "").strip()
         if forwarded:
-            return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+            return forwarded.split(",")[-1].strip()
+    return peer_ip
 
 
 def hash_otp_code(phone_number: str, code: str) -> str:
@@ -582,6 +586,9 @@ class CompanionSyncRequest(BaseModel):
     service_records: list[ServiceRecordPayload] = Field(default_factory=list)
     symptom_logs: list[SymptomLogPayload] = Field(default_factory=list)
     vehicle_documents: list[VehicleDocumentPayload] = Field(default_factory=list)
+    deleted_service_ids: list[str] = Field(default_factory=list)
+    deleted_symptom_ids: list[str] = Field(default_factory=list)
+    deleted_document_ids: list[str] = Field(default_factory=list)
 
 
 app = FastAPI(title="Rakhshyar Companion API", version="0.6.0", lifespan=lifespan)
@@ -1164,35 +1171,26 @@ def sync_companion_records(
             check_existing_owner("vehicle_documents", doc.id)
             check_vehicle_owner(doc.vehicle_id)
 
-        service_ids = [rec.id for rec in payload.service_records]
-        if service_ids:
-            placeholders = ",".join("?" for _ in service_ids)
+        if payload.deleted_service_ids:
+            placeholders = ",".join("?" for _ in payload.deleted_service_ids)
             conn.execute(
-                f"DELETE FROM service_records WHERE user_id = ? AND id NOT IN ({placeholders});",
-                [current_user_id, *service_ids],
+                f"DELETE FROM service_records WHERE user_id = ? AND id IN ({placeholders});",
+                [current_user_id, *payload.deleted_service_ids],
             )
-        else:
-            conn.execute("DELETE FROM service_records WHERE user_id = ?;", (current_user_id,))
 
-        symptom_ids = [sym.id for sym in payload.symptom_logs]
-        if symptom_ids:
-            placeholders = ",".join("?" for _ in symptom_ids)
+        if payload.deleted_symptom_ids:
+            placeholders = ",".join("?" for _ in payload.deleted_symptom_ids)
             conn.execute(
-                f"DELETE FROM symptom_logs WHERE user_id = ? AND id NOT IN ({placeholders});",
-                [current_user_id, *symptom_ids],
+                f"DELETE FROM symptom_logs WHERE user_id = ? AND id IN ({placeholders});",
+                [current_user_id, *payload.deleted_symptom_ids],
             )
-        else:
-            conn.execute("DELETE FROM symptom_logs WHERE user_id = ?;", (current_user_id,))
 
-        doc_ids = [doc.id for doc in payload.vehicle_documents]
-        if doc_ids:
-            placeholders = ",".join("?" for _ in doc_ids)
+        if payload.deleted_document_ids:
+            placeholders = ",".join("?" for _ in payload.deleted_document_ids)
             conn.execute(
-                f"DELETE FROM vehicle_documents WHERE user_id = ? AND id NOT IN ({placeholders});",
-                [current_user_id, *doc_ids],
+                f"DELETE FROM vehicle_documents WHERE user_id = ? AND id IN ({placeholders});",
+                [current_user_id, *payload.deleted_document_ids],
             )
-        else:
-            conn.execute("DELETE FROM vehicle_documents WHERE user_id = ?;", (current_user_id,))
 
         for rec in payload.service_records:
             rec_updated = rec.updated_at or now_iso

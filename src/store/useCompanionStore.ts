@@ -184,6 +184,14 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function makeId(prefix: string): string {
+  const uuid =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${uuid}`;
+}
+
 function resolveUserId(authUser: CompanionAuthUser | null | undefined): string {
   const raw = authUser?.identifier?.trim();
   return raw || 'guest-user';
@@ -259,7 +267,12 @@ function syncVehicleRecord(
 
 function syncAllCompanionCollections(
   authUser: CompanionAuthUser | null | undefined,
-  state: Pick<CompanionState, 'serviceRecords' | 'symptomLogs' | 'vehicleDocuments'>
+  state: Pick<CompanionState, 'serviceRecords' | 'symptomLogs' | 'vehicleDocuments'>,
+  deleted?: {
+    serviceIds?: string[];
+    symptomIds?: string[];
+    documentIds?: string[];
+  }
 ) {
   if (!authUser || authUser.method === 'guest') return;
   const userId = resolveUserId(authUser);
@@ -269,6 +282,9 @@ function syncAllCompanionCollections(
       serviceRecords: state.serviceRecords,
       symptomLogs: state.symptomLogs,
       vehicleDocuments: state.vehicleDocuments ?? [],
+      deletedServiceIds: deleted?.serviceIds ?? [],
+      deletedSymptomIds: deleted?.symptomIds ?? [],
+      deletedDocumentIds: deleted?.documentIds ?? [],
     },
     API_BASE_URL
   );
@@ -393,7 +409,7 @@ export const useCompanionStore = create<CompanionState>()(
         }
 
         if (useSampleVehicle) {
-          const sampleId = 'veh-sample-1';
+          const sampleId = makeId('veh');
           const sampleVehicle: UserVehicle = {
             id: sampleId,
             nickname: 'ماشین نمونه',
@@ -407,7 +423,7 @@ export const useCompanionStore = create<CompanionState>()(
           };
           const sampleServices: ServiceRecord[] = [
             {
-              id: 'srv-sample-1',
+              id: makeId('srv'),
               vehicleId: sampleId,
               templateId: 'engine-oil',
               serviceTitle: 'روغن موتور و فیلتر روغن',
@@ -421,7 +437,7 @@ export const useCompanionStore = create<CompanionState>()(
           ];
           const sampleDocs: VehicleDocument[] = [
             {
-              id: 'doc-sample-1',
+              id: makeId('doc'),
               vehicleId: sampleId,
               docType: 'third-party',
               title: 'بیمه شخص ثالث',
@@ -478,7 +494,7 @@ export const useCompanionStore = create<CompanionState>()(
         const preset =
           VEHICLE_PRESETS.find((p) => p.id === vehicle.presetId) ??
           VEHICLE_PRESETS[VEHICLE_PRESETS.length - 1];
-        const id = `veh-${Date.now()}`;
+        const id = makeId('veh');
         const newVehicle: UserVehicle = {
           id,
           nickname: vehicle.nickname.trim() || preset.modelName,
@@ -705,7 +721,7 @@ export const useCompanionStore = create<CompanionState>()(
         const preset =
           VEHICLE_PRESETS.find((p) => p.id === presetId) ??
           VEHICLE_PRESETS[VEHICLE_PRESETS.length - 1];
-        const id = `veh-${Date.now()}`;
+        const id = makeId('veh');
         const stamp = nowIso();
         const newVehicle: UserVehicle = {
           id,
@@ -868,7 +884,7 @@ export const useCompanionStore = create<CompanionState>()(
         const safeCost = Math.max(0, Math.round(costToman));
         const stamp = nowIso();
         const record: ServiceRecord = {
-          id: `srv-${Date.now()}`,
+          id: makeId('srv'),
           vehicleId,
           templateId,
           serviceTitle: tpl.title,
@@ -907,11 +923,15 @@ export const useCompanionStore = create<CompanionState>()(
       deleteServiceRecord: (id) => {
         set((state) => {
           const nextServices = state.serviceRecords.filter((item) => item.id !== id);
-          syncAllCompanionCollections(state.authUser, {
-            serviceRecords: nextServices,
-            symptomLogs: state.symptomLogs,
-            vehicleDocuments: state.vehicleDocuments ?? [],
-          });
+          syncAllCompanionCollections(
+            state.authUser,
+            {
+              serviceRecords: nextServices,
+              symptomLogs: state.symptomLogs,
+              vehicleDocuments: state.vehicleDocuments ?? [],
+            },
+            { serviceIds: [id] }
+          );
           return { serviceRecords: nextServices };
         });
       },
@@ -920,7 +940,7 @@ export const useCompanionStore = create<CompanionState>()(
         if (!title.trim() && !notes.trim()) return;
         const stamp = nowIso();
         const entry: SymptomLogEntry = {
-          id: `sym-${Date.now()}`,
+          id: makeId('sym'),
           vehicleId,
           date: date || todayIso(),
           kmAtLog: Math.max(0, Math.round(kmAtLog)),
@@ -944,11 +964,15 @@ export const useCompanionStore = create<CompanionState>()(
       deleteSymptomLog: (id) => {
         set((state) => {
           const nextSymptoms = state.symptomLogs.filter((item) => item.id !== id);
-          syncAllCompanionCollections(state.authUser, {
-            serviceRecords: state.serviceRecords,
-            symptomLogs: nextSymptoms,
-            vehicleDocuments: state.vehicleDocuments ?? [],
-          });
+          syncAllCompanionCollections(
+            state.authUser,
+            {
+              serviceRecords: state.serviceRecords,
+              symptomLogs: nextSymptoms,
+              vehicleDocuments: state.vehicleDocuments ?? [],
+            },
+            { symptomIds: [id] }
+          );
           return { symptomLogs: nextSymptoms };
         });
       },
@@ -965,7 +989,7 @@ export const useCompanionStore = create<CompanionState>()(
         if (!title.trim() || !expiryJalali.trim()) return;
         const stamp = nowIso();
         const doc: VehicleDocument = {
-          id: `doc-${Date.now()}`,
+          id: makeId('doc'),
           vehicleId,
           docType,
           title: title.trim(),
@@ -989,11 +1013,15 @@ export const useCompanionStore = create<CompanionState>()(
       deleteVehicleDocument: (id) => {
         set((state) => {
           const nextDocs = (state.vehicleDocuments ?? []).filter((item) => item.id !== id);
-          syncAllCompanionCollections(state.authUser, {
-            serviceRecords: state.serviceRecords,
-            symptomLogs: state.symptomLogs,
-            vehicleDocuments: nextDocs,
-          });
+          syncAllCompanionCollections(
+            state.authUser,
+            {
+              serviceRecords: state.serviceRecords,
+              symptomLogs: state.symptomLogs,
+              vehicleDocuments: nextDocs,
+            },
+            { documentIds: [id] }
+          );
           return { vehicleDocuments: nextDocs };
         });
       },

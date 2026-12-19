@@ -24,6 +24,9 @@ export interface CompanionSyncPayload {
   serviceRecords?: unknown[];
   symptomLogs?: unknown[];
   vehicleDocuments?: unknown[];
+  deletedServiceIds?: string[];
+  deletedSymptomIds?: string[];
+  deletedDocumentIds?: string[];
 }
 
 export interface BackendUserState {
@@ -148,6 +151,10 @@ function sanitizeText(value: string | undefined, maxLength: number): string {
   return value.replace(/[<>]/g, '').trim().slice(0, maxLength);
 }
 
+function mergeUniqueIds(existing?: string[], incoming?: string[]): string[] {
+  return Array.from(new Set([...(existing ?? []), ...(incoming ?? [])].filter(Boolean)));
+}
+
 function mapPayloadForBackend(payload: CompanionSyncPayload) {
   const nowIso = new Date().toISOString();
   const todayIso = nowIso.slice(0, 10);
@@ -188,6 +195,9 @@ function mapPayloadForBackend(payload: CompanionSyncPayload) {
       notes: (d.notes ?? d.note ?? null) as string | null,
       updated_at: String(d.updated_at ?? d.updatedAt ?? nowIso),
     })),
+    deleted_service_ids: payload.deletedServiceIds ?? [],
+    deleted_symptom_ids: payload.deletedSymptomIds ?? [],
+    deleted_document_ids: payload.deletedDocumentIds ?? [],
   };
 }
 
@@ -285,22 +295,39 @@ export function saveVehicleOfflineFirst(
   return record;
 }
 
-export function queueCompanionSyncPayload(payload: CompanionSyncPayload): void {
+export function queueCompanionSyncPayload(payload: CompanionSyncPayload): CompanionSyncPayload {
+  const cleanUserId = sanitizeText(payload.user_id, 120);
+  if (!cleanUserId || isGuestUserId(cleanUserId)) return payload;
+
+  let merged: CompanionSyncPayload = {
+    user_id: cleanUserId,
+    serviceRecords: payload.serviceRecords ?? [],
+    symptomLogs: payload.symptomLogs ?? [],
+    vehicleDocuments: payload.vehicleDocuments ?? [],
+    deletedServiceIds: payload.deletedServiceIds ?? [],
+    deletedSymptomIds: payload.deletedSymptomIds ?? [],
+    deletedDocumentIds: payload.deletedDocumentIds ?? [],
+  };
+
   try {
-    const cleanUserId = sanitizeText(payload.user_id, 120);
-    if (!cleanUserId || isGuestUserId(cleanUserId)) return;
-    localStorage.setItem(
-      PENDING_COMPANION_KEY,
-      JSON.stringify({
-        user_id: cleanUserId,
-        serviceRecords: payload.serviceRecords ?? [],
-        symptomLogs: payload.symptomLogs ?? [],
-        vehicleDocuments: payload.vehicleDocuments ?? [],
-      })
-    );
+    const prevRaw = localStorage.getItem(PENDING_COMPANION_KEY);
+    if (prevRaw) {
+      const prev = JSON.parse(prevRaw) as CompanionSyncPayload;
+      if (prev.user_id === cleanUserId) {
+        merged = {
+          ...merged,
+          deletedServiceIds: mergeUniqueIds(prev.deletedServiceIds, payload.deletedServiceIds),
+          deletedSymptomIds: mergeUniqueIds(prev.deletedSymptomIds, payload.deletedSymptomIds),
+          deletedDocumentIds: mergeUniqueIds(prev.deletedDocumentIds, payload.deletedDocumentIds),
+        };
+      }
+    }
+    localStorage.setItem(PENDING_COMPANION_KEY, JSON.stringify(merged));
   } catch {
     // نادیده گرفتن خطاهای احتمالی سهمیه localStorage
   }
+
+  return merged;
 }
 
 export async function syncCompanionRecordsToBackend(
@@ -309,14 +336,14 @@ export async function syncCompanionRecordsToBackend(
 ): Promise<boolean> {
   if (isGuestUserId(payload.user_id)) return false;
 
-  queueCompanionSyncPayload(payload);
+  const mergedPayload = queueCompanionSyncPayload(payload);
   if (!navigator.onLine || !getAccessToken()) return false;
 
   try {
     const res = await fetch(`${apiEndpoint}/companion/sync`, {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(mapPayloadForBackend(payload)),
+      body: JSON.stringify(mapPayloadForBackend(mergedPayload)),
     });
     if (res.status === 401) {
       handleUnauthorizedResponse();

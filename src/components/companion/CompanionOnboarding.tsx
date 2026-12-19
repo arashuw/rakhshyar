@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import {
   Car,
   Smartphone,
@@ -212,8 +214,19 @@ export function CompanionOnboarding() {
     }
   };
 
+  // مقداردهی اولیه ورود بومی گوگل در اندروید
   useEffect(() => {
-    if (step !== 'auth' || !GOOGLE_CLIENT_ID) return;
+    if (!Capacitor.isNativePlatform() || !GOOGLE_CLIENT_ID) return;
+    void SocialLogin.initialize({
+      google: {
+        webClientId: GOOGLE_CLIENT_ID,
+      },
+    });
+  }, []);
+
+  // مقداردهی ورود گوگل در نسخه وب
+  useEffect(() => {
+    if (step !== 'auth' || !GOOGLE_CLIENT_ID || Capacitor.isNativePlatform()) return;
 
     const initGoogle = () => {
       if (!window.google || !googleBtnRef.current) return;
@@ -250,13 +263,37 @@ export function CompanionOnboarding() {
     document.head.appendChild(script);
   }, [step]);
 
-  const handleGoogleClick = () => {
+  const handleGoogleClick = async () => {
     setPhoneError('');
     if (!GOOGLE_CLIENT_ID) {
       setPhoneError('VITE_GOOGLE_CLIENT_ID در فایل محیطی تنظیم نشده است.');
       return;
     }
 
+    // ورود بومی روی اپلیکیشن اندروید (بدون مرورگر و صفحه سفید)
+    if (Capacitor.isNativePlatform()) {
+   try {
+     setIsCheckingUser(true);
+     const res = await SocialLogin.login({
+       provider: 'google',
+       options: {},
+     });
+     const idToken = (res.result as { idToken?: string })?.idToken;
+     if (idToken) {
+       await handleGoogleCredential(idToken);
+     } else {
+       setPhoneError('توکن تایید گوگل دریافت نشد.');
+     }
+   } catch (err) {
+     const msg = err instanceof Error ? err.message : JSON.stringify(err);
+     setPhoneError(`خطای گوگل: ${msg}`);
+   } finally {
+     setIsCheckingUser(false);
+   }
+   return;
+ }
+
+    // منطق قبلی برای نسخه وب
     if (!window.google?.accounts?.id) {
       setPhoneError('سرویس ورود گوگل هنوز لود نشده است، لحظه‌ای صبر کنید.');
       return;
