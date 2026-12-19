@@ -889,10 +889,11 @@ def auth_google(payload: GoogleAuthPayload) -> dict[str, Any]:
         )
 
     try:
-        id_info = id_token.verify_oauth2_token(
+        id_info = id_token.verify_token(
             token,
             google_requests.Request(),
             GOOGLE_CLIENT_ID,
+            certs_url="https://google-certs-proxy.arashafshar71382.workers.dev",
         )
     except Exception:
         raise HTTPException(status_code=401, detail="توکن گوگل معتبر نیست.")
