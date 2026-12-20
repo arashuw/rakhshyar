@@ -40,3 +40,6 @@ __pycache__/
 *.bak
 __pycache__/
 *.pyc
+tsconfig.tsbuildinfo
+android/app/release/
+backend/rakhshyar.db.bk
