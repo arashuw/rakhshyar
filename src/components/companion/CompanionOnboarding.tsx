@@ -81,6 +81,40 @@ function normalizeDigits(input: string): string {
     .replace(/\D/g, '');
 }
 
+const OTP_COOLDOWN_STORAGE_KEY = 'rakhshnic_otp_cooldowns';
+
+function loadSavedCooldowns(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(OTP_COOLDOWN_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const now = Date.now();
+    const active: Record<string, number> = {};
+    for (const [phone, ts] of Object.entries(parsed)) {
+      if (typeof ts === 'number' && ts > now) active[phone] = ts;
+    }
+    return active;
+  } catch {
+    return {};
+  }
+}
+
+function extractRetrySeconds(detail?: string, retryAfterHeader?: string | null): number {
+  const fromHeader = Number(retryAfterHeader);
+  if (Number.isFinite(fromHeader) && fromHeader > 0) return Math.ceil(fromHeader);
+  if (detail) {
+    const latin = detail
+      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+    const match = latin.match(/(\d+)/);
+    if (match) {
+      const secs = Number(match[1]);
+      if (secs > 0 && secs <= 3600) return secs;
+    }
+  }
+  return 60;
+}
+
 export function CompanionOnboarding() {
   const completeOnboarding = useCompanionStore((s) => s.completeOnboarding);
   const pullFromBackend = useCompanionStore((s) => s.pullFromBackend);
@@ -95,7 +129,9 @@ export function CompanionOnboarding() {
   const [otpInput, setOtpInput] = useState('');
   const [otpError, setOtpError] = useState('');
 
-  const [cooldownMap, setCooldownMap] = useState<Record<string, number>>({});
+  const [cooldownMap, setCooldownMap] = useState<Record<string, number>>(() =>
+    loadSavedCooldowns()
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const otpSendingRef = useRef(false);
 
@@ -109,7 +145,15 @@ export function CompanionOnboarding() {
   const setPhoneCooldown = (phone: string, seconds: number) => {
     const now = Date.now();
     setNowMs(now);
-    setCooldownMap((prev) => ({ ...prev, [phone]: now + seconds * 1000 }));
+    setCooldownMap((prev) => {
+      const next = { ...prev, [phone]: now + seconds * 1000 };
+      try {
+        localStorage.setItem(OTP_COOLDOWN_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -127,6 +171,7 @@ export function CompanionOnboarding() {
 
   const [selectedBrand, setSelectedBrand] = useState<VehicleBrand>('ایران‌خودرو');
   const [presetId, setPresetId] = useState(VEHICLE_PRESETS[0].id);
+  const [customModelName, setCustomModelName] = useState('');
   const [nickname, setNickname] = useState('');
   const [yearLabel, setYearLabel] = useState('۱۴۰۲');
   const [currentKm, setCurrentKm] = useState('50000');
@@ -272,26 +317,26 @@ export function CompanionOnboarding() {
 
     // ورود بومی روی اپلیکیشن اندروید (بدون مرورگر و صفحه سفید)
     if (Capacitor.isNativePlatform()) {
-   try {
-     setIsCheckingUser(true);
-     const res = await SocialLogin.login({
-       provider: 'google',
-       options: {},
-     });
-     const idToken = (res.result as { idToken?: string })?.idToken;
-     if (idToken) {
-       await handleGoogleCredential(idToken);
-     } else {
-       setPhoneError('توکن تایید گوگل دریافت نشد.');
-     }
-   } catch (err) {
-     const msg = err instanceof Error ? err.message : JSON.stringify(err);
-     setPhoneError(`خطای گوگل: ${msg}`);
-   } finally {
-     setIsCheckingUser(false);
-   }
-   return;
- }
+      try {
+        setIsCheckingUser(true);
+        const res = await SocialLogin.login({
+          provider: 'google',
+          options: {},
+        });
+        const idToken = (res.result as { idToken?: string })?.idToken;
+        if (idToken) {
+          await handleGoogleCredential(idToken);
+        } else {
+          setPhoneError('توکن تایید گوگل دریافت نشد.');
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : JSON.stringify(err);
+        setPhoneError(`خطای گوگل: ${msg}`);
+      } finally {
+        setIsCheckingUser(false);
+      }
+      return;
+    }
 
     // منطق قبلی برای نسخه وب
     if (!window.google?.accounts?.id) {
@@ -351,9 +396,11 @@ export function CompanionOnboarding() {
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         if (res.status === 429) {
-          setPhoneCooldown(cleaned, 60);
-        } else if (res.status >= 500) {
-          setPhoneCooldown(cleaned, 5);
+          const waitSeconds = extractRetrySeconds(
+            data?.detail,
+            res.headers.get('Retry-After')
+          );
+          setPhoneCooldown(cleaned, waitSeconds);
         }
         setPhoneError(data?.detail || 'ارسال کد تایید با خطا مواجه شد.');
         return;
@@ -361,8 +408,7 @@ export function CompanionOnboarding() {
       setPhoneCooldown(cleaned, 60);
       setStep('otp');
     } catch {
-      setPhoneCooldown(cleaned, 5);
-      setPhoneError('ارتباط با سرور برقرار نشد. وضعیت بک‌اند را بررسی کنید.');
+      setPhoneError('ارتباط با سرور برقرار نشد. اینترنت خود را بررسی کنید و دوباره بزنید.');
     } finally {
       otpSendingRef.current = false;
       setIsSendingOtp(false);
@@ -522,12 +568,21 @@ export function CompanionOnboarding() {
   const handleFinishWithVehicle = (e: React.FormEvent) => {
     e.preventDefault();
     if (!pendingUser) return;
+
+    const isOtherCar = selectedBrand === 'سایر' || presetId === 'other-car';
+    const trimmedCustom = customModelName.trim();
+    if (isOtherCar && !trimmedCustom) return;
+
+    const effectiveNickname = isOtherCar
+      ? nickname.trim() || trimmedCustom
+      : nickname.trim();
+
     completeOnboarding({
       authUser: pendingUser,
       hasCar: true,
       vehicle: {
-        nickname,
-        presetId,
+        nickname: effectiveNickname,
+        presetId: isOtherCar ? 'other-car' : presetId,
         yearLabel,
         currentKm: Number(normalizeDigits(currentKm)) || 0,
         monthlyKmEstimate,
@@ -559,7 +614,7 @@ export function CompanionOnboarding() {
               <Car size={24} />
             </div>
             <h1 className="text-base font-medium text-[#ececee] sm:text-lg">
-              به همراه ماشین خوش آمدید
+              به رخش‌نیک خوش آمدید
             </h1>
             <p className="text-xs leading-6 text-[#9c9ea4]">
               پرونده دیجیتال خودروی شما؛ برای یادآوری سرویس‌های دوره‌ای، مدیریت بیمه و راهنمای
@@ -882,6 +937,7 @@ export function CompanionOnboarding() {
                         setSelectedBrand(brand);
                         const firstModel = VEHICLE_PRESETS.find((p) => p.brand === brand);
                         if (firstModel) setPresetId(firstModel.id);
+                        setCustomModelName('');
                       }}
                       className={`rounded-lg border px-2.5 py-1 text-xs transition-colors ${
                         active
@@ -897,26 +953,42 @@ export function CompanionOnboarding() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-medium text-[#9c9ea4]">۲. مدل خودرو</label>
-              <div className="grid max-h-32 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
-                {brandModels.map((model) => {
-                  const isSelected = presetId === model.id;
-                  return (
-                    <button
-                      key={model.id}
-                      type="button"
-                      onClick={() => setPresetId(model.id)}
-                      className={`rounded-lg border p-2 text-right transition-colors ${
-                        isSelected
-                          ? 'border-[#d97724] bg-[#202225] text-[#ececee]'
-                          : 'border-white/[0.06] bg-[#121314] text-[#9c9ea4] hover:border-white/15 hover:text-[#ececee]'
-                      }`}
-                    >
-                      <div className="text-xs font-medium">{model.modelName}</div>
-                    </button>
-                  );
-                })}
-              </div>
+              <label className="text-[11px] font-medium text-[#9c9ea4]">
+                {selectedBrand === 'سایر'
+                  ? '۲. نام خودروی خود را وارد کنید'
+                  : '۲. مدل خودرو'}
+              </label>
+
+              {selectedBrand === 'سایر' ? (
+                <input
+                  type="text"
+                  required
+                  placeholder="مثلاً: مزدا ۳، جک S5، تیگو ۷..."
+                  value={customModelName}
+                  onChange={(e) => setCustomModelName(e.target.value)}
+                  className="w-full rounded-lg border border-[#d97724]/50 bg-[#121314] px-3 py-2 text-xs text-[#ececee] outline-none focus:border-[#d97724]"
+                />
+              ) : (
+                <div className="grid max-h-32 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                  {brandModels.map((model) => {
+                    const isSelected = presetId === model.id;
+                    return (
+                      <button
+                        key={model.id}
+                        type="button"
+                        onClick={() => setPresetId(model.id)}
+                        className={`rounded-lg border p-2 text-right transition-colors ${
+                          isSelected
+                            ? 'border-[#d97724] bg-[#202225] text-[#ececee]'
+                            : 'border-white/[0.06] bg-[#121314] text-[#9c9ea4] hover:border-white/15 hover:text-[#ececee]'
+                        }`}
+                      >
+                        <div className="text-xs font-medium">{model.modelName}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

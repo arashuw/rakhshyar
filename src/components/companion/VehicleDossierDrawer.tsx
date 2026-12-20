@@ -439,7 +439,7 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
       .filter(Boolean)
       .join(' ')
       .trim();
-    return joined || authUser?.displayName?.trim() || 'کاربر همراه ماشین';
+    return joined || authUser?.displayName?.trim() || 'کاربر رخش‌نیک';
   }, [authUser]);
 
   const handleToggleEditProfile = () => {
@@ -912,7 +912,7 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
     ctx.fillStyle = '#6b7280';
     ctx.font = `400 24px ${fontFamily}`;
     ctx.fillText(
-      'این گزارش بر اساس سوابق ثبت‌شده توسط مالک خودرو در اپلیکیشن همراه ماشین تهیه شده است.',
+      'این گزارش بر اساس سوابق ثبت‌شده توسط مالک خودرو در اپلیکیشن رخش‌نیک تهیه شده است.',
       width - margin,
       footerY + 106
     );
@@ -1157,7 +1157,7 @@ export function VehicleDossierDrawer({ onClose }: VehicleDossierDrawerProps) {
 
           <div className="flex items-center justify-between border-t border-gray-200 pt-2.5 text-[10px] text-gray-500">
             <span>تاریخ تهیه: {todayPersianLabel}</span>
-            <span>اپلیکیشن همراه ماشین</span>
+            <span>اپلیکیشن رخش‌نیک</span>
           </div>
         </div>
       </div>

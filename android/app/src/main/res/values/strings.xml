@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">رخش‌نیک</string>
-    <string name="title_activity_main">رخش‌نیک</string>
+    <string name="app_name">Rakhshnic</string>
+    <string name="title_activity_main">Rakhshnic</string>
     <string name="package_name">ir.rakhshyar.app</string>
     <string name="custom_url_scheme">ir.rakhshyar.app</string>
 </resources>

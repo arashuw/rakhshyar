@@ -110,6 +110,20 @@ function formatKm(km: number): string {
   return `${toPersianDigits(km.toLocaleString('en-US'))} کیلومتر`;
 }
 
+function isoToJalaliDate(isoDate: string): string {
+  try {
+    const d = new Date(isoDate);
+    if (Number.isNaN(d.getTime())) return toPersianDigits(String(isoDate));
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    }).format(d);
+  } catch {
+    return toPersianDigits(String(isoDate));
+  }
+}
+
 function daysSince(isoDate: string): number {
   const diffMs = Date.now() - new Date(isoDate).getTime();
   return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
@@ -1721,7 +1735,7 @@ export function CompanionMechanicView({ onOpenLesson }: CompanionMechanicViewPro
                           <div className="text-sm font-medium text-[#ececee]">{entry.title}</div>
                           <div className="text-[11px] text-[#9c9ea4]">
                             {entry.category} · {formatKm(entry.kmAtLog)} · تاریخ{' '}
-                            {toPersianDigits(entry.date)}
+                            {isoToJalaliDate(entry.date)}
                             {entry.costToman ? ` · ${formatToman(entry.costToman)}` : ''}
                           </div>
                         </div>
