@@ -1,16 +1,53 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Wrench, Menu, X, CheckCircle2, Lock, Car, Box } from 'lucide-react';
 import { CURRICULUM } from './data/curriculum';
 import { useSimulationStore, type LessonId } from './store/useSimulationStore';
 import { useCompanionStore } from './store/useCompanionStore';
-import { SimulationViewport } from './components/canvas/SimulationViewport';
-import { EngineLessonsContent } from './components/lessons/EngineLessonsContent';
-import { DrivetrainLessonsContent } from './components/lessons/DrivetrainLessonsContent';
-import { ChassisLessonsContent } from './components/lessons/ChassisLessonsContent';
-import { ElectricalLessonsContent } from './components/lessons/ElectricalLessonsContent';
-import { CompanionMechanicView } from './components/companion/CompanionMechanicView';
-import { VehicleDossierDrawer } from './components/companion/VehicleDossierDrawer';
 import { initAutoRakhshSync, syncAllToBackend } from './lib/rakhshStorage';
+
+const SimulationViewport = lazy(() =>
+  import('./components/canvas/SimulationViewport').then((m) => ({
+    default: m.SimulationViewport,
+  }))
+);
+const EngineLessonsContent = lazy(() =>
+  import('./components/lessons/EngineLessonsContent').then((m) => ({
+    default: m.EngineLessonsContent,
+  }))
+);
+const DrivetrainLessonsContent = lazy(() =>
+  import('./components/lessons/DrivetrainLessonsContent').then((m) => ({
+    default: m.DrivetrainLessonsContent,
+  }))
+);
+const ChassisLessonsContent = lazy(() =>
+  import('./components/lessons/ChassisLessonsContent').then((m) => ({
+    default: m.ChassisLessonsContent,
+  }))
+);
+const ElectricalLessonsContent = lazy(() =>
+  import('./components/lessons/ElectricalLessonsContent').then((m) => ({
+    default: m.ElectricalLessonsContent,
+  }))
+);
+const CompanionMechanicView = lazy(() =>
+  import('./components/companion/CompanionMechanicView').then((m) => ({
+    default: m.CompanionMechanicView,
+  }))
+);
+const VehicleDossierDrawer = lazy(() =>
+  import('./components/companion/VehicleDossierDrawer').then((m) => ({
+    default: m.VehicleDossierDrawer,
+  }))
+);
+
+function SectionLoader({ label = 'در حال بارگذاری...' }: { label?: string }) {
+  return (
+    <div className="flex h-full min-h-[160px] w-full items-center justify-center text-xs text-[#9c9ea4]">
+      {label}
+    </div>
+  );
+}
 
 const DRIVETRAIN_LESSONS: LessonId[] = [
   'clutch',
@@ -165,7 +202,9 @@ export function App() {
       {isDrawerOpen &&
         showMenuButton &&
         (isCompanionVisible ? (
-          <VehicleDossierDrawer onClose={() => setIsDrawerOpen(false)} />
+          <Suspense fallback={null}>
+            <VehicleDossierDrawer onClose={() => setIsDrawerOpen(false)} />
+          </Suspense>
         ) : (
           <div className="fixed inset-0 z-50 flex">
             <div className="fixed inset-0 bg-black/60" onClick={() => setIsDrawerOpen(false)} />
@@ -236,7 +275,9 @@ export function App() {
       {/* بدنه اصلی */}
       {isCompanionVisible ? (
         <main className="flex-1 overflow-y-auto bg-[#121314]">
-          <CompanionMechanicView onOpenLesson={handleOpenLesson} />
+          <Suspense fallback={<SectionLoader label="در حال بارگذاری داشبورد رخش..." />}>
+            <CompanionMechanicView onOpenLesson={handleOpenLesson} />
+          </Suspense>
         </main>
       ) : (
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-12">
@@ -246,7 +287,9 @@ export function App() {
               isFourStroke ? 'h-[60dvh]' : 'h-[48dvh]'
             }`}
           >
-            <SimulationViewport />
+            <Suspense fallback={<SectionLoader label="در حال بارگذاری نمای سه‌بعدی..." />}>
+              <SimulationViewport />
+            </Suspense>
           </section>
 
           {/* بخش محتوای درس و کنترل اجزا */}
@@ -254,15 +297,17 @@ export function App() {
             ref={lessonsScrollRef}
             className="order-2 min-h-0 flex-1 overflow-y-auto bg-[#18191b] p-5 pb-12 lg:order-1 lg:col-span-5 lg:border-l lg:border-white/[0.08] lg:p-6"
           >
-            {isElectrical ? (
-              <ElectricalLessonsContent />
-            ) : isChassis ? (
-              <ChassisLessonsContent />
-            ) : isDrivetrain ? (
-              <DrivetrainLessonsContent />
-            ) : (
-              <EngineLessonsContent />
-            )}
+            <Suspense fallback={<SectionLoader label="در حال بارگذاری محتوای درس..." />}>
+              {isElectrical ? (
+                <ElectricalLessonsContent />
+              ) : isChassis ? (
+                <ChassisLessonsContent />
+              ) : isDrivetrain ? (
+                <DrivetrainLessonsContent />
+              ) : (
+                <EngineLessonsContent />
+              )}
+            </Suspense>
 
             <section
               aria-label="سامانه‌های کارگاه رخش‌نیک"
